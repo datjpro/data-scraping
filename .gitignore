@@ -1,4 +1,12 @@
 node_modules/
+.output/
+.nitro/
+.vercel/output/
+dist/
+tsconfig.tsbuildinfo
+package-lock.json
+yarn.lock
+.github/modernize/
 .project_id
 .github_repo
 .env

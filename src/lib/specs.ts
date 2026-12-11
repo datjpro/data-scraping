@@ -75,7 +75,7 @@ function extractGpu(text: string): string {
 }
 
 function extractRam(text: string): string {
-  const labeled = text.match(/ram\s*[:\-]?\s*(\d{1,3})\s*g(?:b)?/i) ?? text.match(/(\d{1,3})\s*gb\s*(?:ddr[345]|ram|bus)/i);
+  const labeled = text.match(/ram\s*[:-]?\s*(\d{1,3})\s*g(?:b)?/i) ?? text.match(/(\d{1,3})\s*gb\s*(?:ddr[345]|ram|bus)/i);
   if (labeled) return `${labeled[1]} GB`;
   const sticks = text.match(/(\d)\s*x\s*(\d{1,2})\s*g(?:b)?/i);
   if (sticks) {
@@ -131,7 +131,7 @@ function extractPsu(text: string): string {
 
 function extractScreen(text: string): string {
   const hit =
-    text.match(/màn(?:\s*hình)?\s*[:\-]?\s*(\d{2}(?:[.,]\d)?)\s*(?:inch|"|”|in\b)?/i) ??
+    text.match(/màn(?:\s*hình)?\s*[:-]?\s*(\d{2}(?:[.,]\d)?)\s*(?:inch|"|”|in\b)?/i) ??
     text.match(/(\d{2}(?:[.,]\d)?)\s*(?:inch|"|”)/i);
   if (!hit) return "";
   const n = Number(hit[1].replace(",", "."));

@@ -86,10 +86,13 @@ test("parseListenerInodes reads the tcp6 dump the same way", () => {
 // /proc/<pid>/cmdline is NUL-separated.
 const cmdline = (...argv) => argv.join("\u0000");
 
-test("looksLikePreviewProcess matches the npm wrapper and its vite child", () => {
+test("looksLikePreviewProcess matches the pnpm/npm wrapper and its vite child", () => {
   const npmRun = cmdline("node", "/usr/lib/node_modules/npm/bin/npm-cli.js", "run", "preview");
+  const pnpmRun = cmdline("node", "/usr/local/bin/pnpm.cjs", "run", "preview");
   assert.equal(looksLikePreviewProcess(npmRun), true);
+  assert.equal(looksLikePreviewProcess(pnpmRun), true);
   assert.equal(looksLikePreviewProcess(cmdline("npm", "run", "preview")), true);
+  assert.equal(looksLikePreviewProcess(cmdline("pnpm", "run", "preview")), true);
   assert.equal(
     looksLikePreviewProcess(cmdline("node", "/ws/node_modules/.bin/vite", "preview")),
     true,
