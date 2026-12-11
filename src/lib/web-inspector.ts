@@ -578,7 +578,9 @@ function discoverCardGroups($: cheerio.CheerioAPI): CardCandidate[] {
 
       let matched: Element[] = [];
       try {
-        matched = $(fullSelector).toArray();
+        matched = $(fullSelector)
+          .toArray()
+          .filter((node): node is Element => node.type === "tag");
       } catch {
         continue;
       }
@@ -678,7 +680,7 @@ function extractNodeImage($node: cheerio.Cheerio<AnyNode>, baseUrl: string): str
 }
 
 export function extractBySelector($: cheerio.CheerioAPI, selector: string, baseUrl: string, maxRows = MAX_DEFAULT_ROWS): PageHarvest {
-  let nodes: cheerio.Cheerio<Element>;
+  let nodes: cheerio.Cheerio<AnyNode>;
   try {
     nodes = $(selector);
   } catch {

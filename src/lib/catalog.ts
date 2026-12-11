@@ -10,6 +10,8 @@ export type FormState = {
   pages: number;
   pageUrl: string;
   rowSelector: string;
+  targetId: string;
+  userAgent: "desktop" | "mobile";
 };
 
 export type Preset = {
@@ -28,7 +30,41 @@ export const DEFAULT_FORM: FormState = {
   pages: 2,
   pageUrl: "",
   rowSelector: "",
+  targetId: "auto",
+  userAgent: "desktop",
 };
+
+export type WebPreset = {
+  id: string;
+  label: string;
+  url: string;
+  targetId: string;
+  rowSelector: string;
+};
+
+export const WEB_PRESETS: WebPreset[] = [
+  {
+    id: "hn-rss",
+    label: "Hacker News (RSS)",
+    url: "https://hnrss.org/frontpage",
+    targetId: "rss",
+    rowSelector: "",
+  },
+  {
+    id: "wiki-provinces",
+    label: "Bảng Tỉnh thành VN (Wiki)",
+    url: "https://vi.wikipedia.org/wiki/T%E1%BB%89nh_th%C3%A0nh_Vi%E1%BB%87t_Nam",
+    targetId: "auto",
+    rowSelector: "",
+  },
+  {
+    id: "npm-json",
+    label: "Tìm gói Scraping (JSON API)",
+    url: "https://registry.npmjs.org/-/v1/search?text=crawler&size=25",
+    targetId: "auto",
+    rowSelector: "",
+  },
+];
 
 export const PRESETS: Preset[] = [
   {
