@@ -14,10 +14,15 @@ import {
   type FormState,
   type SourceId,
 } from "@/lib/catalog";
-import { CHOTOT_COLUMNS, defaultHiddenKeys, type Column, type HarvestRow } from "@/lib/columns";
+import { CHOTOT_COLUMNS, defaultHiddenKeys, type Column, type HarvestRow, type PageHarvest } from "@/lib/columns";
 import { fetchChototPage, inspectWebPage, scrapeWebPage } from "@/lib/harvest.functions";
+import { CustomScraperBuilder } from "@/components/custom-scraper-builder";
 import { SiteInspectorPanel } from "@/components/site-inspector-panel";
+import { buildPaginatedUrls, mergeHarvestBatches, parseBatchUrls } from "@/lib/custom-scraper";
+import type { ScraperTemplate } from "@/lib/scraper-templates";
 import type { DiscoveredSource, PageInspection } from "@/lib/web-inspector";
+
+const TEMPLATES_STORE = "gat.templates.v1";
 import { copyTable, downloadCsv, downloadJson, downloadXlsx, median, pricedValues } from "@/lib/export-file";
 import { errorText, fileStamp, formatTrieu, formatVnd, parseTrieu } from "@/lib/format";
 
@@ -44,8 +49,14 @@ type SheetState = {
 
 function describeForm(form: FormState): string {
   if (form.source === "page") {
+    if (form.crawlMode === "batch") {
+      const urls = parseBatchUrls(form.batchUrls);
+      return urls.length > 0 ? `Lô ${urls.length} URL (${new URL(urls[0]).hostname})` : "Lô nhiều URL";
+    }
     try {
-      return new URL(form.pageUrl).hostname;
+      const cleanUrl = form.pageUrl.replaceAll("{page}", String(form.startPage || 1));
+      const host = new URL(cleanUrl).hostname;
+      return form.crawlMode === "pagination" ? `${host} (đa trang)` : host;
     } catch {
       return form.pageUrl.trim() || "Trang web";
     }
@@ -83,6 +94,7 @@ export function HarvestDesk() {
   const [hidden, setHidden] = useState<string[]>(() => defaultHiddenKeys(true));
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [userTemplates, setUserTemplates] = useState<ScraperTemplate[]>([]);
   const [pending, setPending] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +118,11 @@ export function HarvestDesk() {
         if (saved.sheet) setSheet(saved.sheet);
         if (saved.history) setHistory(saved.history);
       }
+      const rawTpls = localStorage.getItem(TEMPLATES_STORE);
+      if (rawTpls) {
+        const parsedTpls = JSON.parse(rawTpls) as ScraperTemplate[];
+        if (Array.isArray(parsedTpls)) setUserTemplates(parsedTpls);
+      }
     } catch {
       /* keep the PC preset */
     }
@@ -116,10 +133,53 @@ export function HarvestDesk() {
     if (!ready) return;
     try {
       localStorage.setItem(STORE, JSON.stringify({ form, hidden, sheet, history }));
+      localStorage.setItem(TEMPLATES_STORE, JSON.stringify(userTemplates));
     } catch {
       /* the browser refused the mẻ — the table still stands */
     }
-  }, [ready, form, hidden, sheet, history]);
+  }, [ready, form, hidden, sheet, history, userTemplates]);
+
+  function saveUserTemplate(name: string) {
+    const tpl: ScraperTemplate = {
+      id: `user-${Date.now()}`,
+      name,
+      crawlMode: form.crawlMode,
+      pageUrl: form.pageUrl,
+      batchUrls: form.batchUrls,
+      startPage: form.startPage,
+      maxPages: form.maxPages,
+      nextSelector: form.nextSelector,
+      targetId: form.targetId,
+      rowSelector: form.rowSelector,
+      useCustomSchema: form.useCustomSchema,
+      customFields: form.customFields,
+      userAgent: form.userAgent,
+    };
+    setUserTemplates((prev) => [tpl, ...prev].slice(0, 20));
+    setNotice(`Đã lưu mẫu quét "${name}".`);
+  }
+
+  function deleteUserTemplate(id: string) {
+    setUserTemplates((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  function importUserTemplate(tpl: ScraperTemplate) {
+    setUserTemplates((prev) => [tpl, ...prev].slice(0, 20));
+    patch({
+      crawlMode: tpl.crawlMode,
+      pageUrl: tpl.pageUrl,
+      batchUrls: tpl.batchUrls,
+      startPage: tpl.startPage,
+      maxPages: tpl.maxPages,
+      nextSelector: tpl.nextSelector,
+      targetId: tpl.targetId,
+      rowSelector: tpl.rowSelector,
+      useCustomSchema: tpl.useCustomSchema,
+      customFields: tpl.customFields,
+      userAgent: tpl.userAgent,
+    });
+    setNotice(`Đã nhập và áp dụng mẫu "${tpl.name}".`);
+  }
 
   const visible = useMemo(() => (sheet ? sheet.columns.filter((column) => !hidden.includes(column.key)) : []), [sheet, hidden]);
 
@@ -159,8 +219,11 @@ export function HarvestDesk() {
   }
 
   async function runInspect() {
-    const url = form.pageUrl.trim();
-    if (!url) {
+    const rawUrl =
+      form.crawlMode === "batch"
+        ? (parseBatchUrls(form.batchUrls)[0] ?? "")
+        : form.pageUrl.trim().replaceAll("{page}", String(form.startPage || 1));
+    if (!rawUrl) {
       setError("Dán địa chỉ trang web trước khi bấm Khám phá.");
       return;
     }
@@ -169,13 +232,28 @@ export function HarvestDesk() {
     setInspecting(true);
     try {
       const found = await inspectPage({
-        data: { url, userAgent: form.userAgent },
+        data: { url: rawUrl, userAgent: form.userAgent },
       });
       setInspection(found);
       if (found.sources.length > 0) {
         const first = found.sources[0];
         if (first.kind === "repeating-cards" && first.selector) {
-          patch({ targetId: "auto", rowSelector: first.selector });
+          patch({
+            targetId: "auto",
+            rowSelector: first.selector,
+            ...(first.suggestedFields && first.suggestedFields.length > 0
+              ? {
+                  customFields: first.suggestedFields.map((f, i) => ({
+                    id: `auto-${i}`,
+                    key: f.key,
+                    label: f.label,
+                    selector: f.selector,
+                    attr: f.attr,
+                    transform: f.transform,
+                  })),
+                }
+              : {}),
+          });
         } else {
           patch({ targetId: first.id, rowSelector: "" });
         }
@@ -189,11 +267,26 @@ export function HarvestDesk() {
 
   function pickDiscoveredSource(source: DiscoveredSource) {
     if (source.kind === "repeating-cards" && source.selector) {
-      patch({ targetId: "auto", rowSelector: source.selector });
+      patch({
+        targetId: "auto",
+        rowSelector: source.selector,
+        ...(source.suggestedFields && source.suggestedFields.length > 0
+          ? {
+              customFields: source.suggestedFields.map((f, i) => ({
+                id: `sug-${i}`,
+                key: f.key,
+                label: f.label,
+                selector: f.selector,
+                attr: f.attr,
+                transform: f.transform,
+              })),
+            }
+          : {}),
+      });
     } else {
-      patch({ targetId: source.id, rowSelector: "" });
+      patch({ targetId: source.id, rowSelector: "", useCustomSchema: false });
     }
-    setNotice(`Đã chọn nguồn: ${source.label}. Bấm Gặt dữ liệu để lấy bảng.`);
+    setNotice(`Đã chọn nguồn: ${source.label}. Bạn có thể bật "Tự thiết kế cột" để tinh chỉnh hoặc bấm Gặt tin ngay.`);
   }
 
   async function harvest(event: React.FormEvent) {
@@ -207,15 +300,129 @@ export function HarvestDesk() {
     if (form.source === "page") {
       const run = ++runRef.current;
       setPending(true);
-      setProgress("Đang quét dữ liệu trang…");
+      setProgress("Đang chuẩn bị quét…");
       setSheet(null);
+      setHidden([]);
+
       try {
+        const commonPayload = {
+          rowSelector: form.rowSelector.trim(),
+          targetId: form.targetId || "auto",
+          userAgent: form.userAgent,
+          useCustomSchema: form.useCustomSchema,
+          customFields: form.customFields,
+          nextSelector: form.nextSelector.trim(),
+        };
+
+        if (form.crawlMode === "batch") {
+          const urls = parseBatchUrls(form.batchUrls);
+          if (urls.length === 0) {
+            throw new Error("Hãy dán ít nhất 1 đường dẫn http/https hợp lệ vào ô Danh sách URL.");
+          }
+          const collected: { sourceUrl: string; harvest: PageHarvest }[] = [];
+          const failures: string[] = [];
+
+          for (let i = 0; i < urls.length; i += 1) {
+            if (run !== runRef.current) return;
+            setProgress(`Đang quét URL ${i + 1}/${urls.length}…`);
+            try {
+              const singleTarget =
+                !form.useCustomSchema && !form.rowSelector.trim() && form.targetId === "auto"
+                  ? "meta"
+                  : commonPayload.targetId;
+              const pageRes = await readPage({
+                data: { ...commonPayload, targetId: singleTarget, url: urls[i] },
+              });
+              if (run !== runRef.current) return;
+              collected.push({ sourceUrl: urls[i], harvest: pageRes });
+              const merged = mergeHarvestBatches(collected, true);
+              setSheet({
+                source: "page",
+                title: describeForm(form),
+                note:
+                  failures.length > 0
+                    ? `Đã gộp ${collected.length}/${urls.length} URL (${failures.length} URL lỗi bị bỏ qua).`
+                    : `Đã gộp ${collected.length}/${urls.length} URL.`,
+                total: null,
+                columns: merged.columns,
+                rows: merged.rows,
+              });
+            } catch (err) {
+              failures.push(`${urls[i]}: ${errorText(err)}`);
+            }
+          }
+
+          if (run !== runRef.current) return;
+          if (collected.length === 0) {
+            throw new Error(failures[0] ?? "Không quét được dữ liệu từ danh sách URL.");
+          }
+          const finalMerged = mergeHarvestBatches(collected, true);
+          const label = describeForm(form);
+          setHistory((current) =>
+            [{ id: crypto.randomUUID(), at: new Date().toISOString(), label, form, count: finalMerged.rows.length }, ...current].slice(
+              0,
+              8,
+            ),
+          );
+          return;
+        }
+
+        if (form.crawlMode === "pagination") {
+          const rawPattern = form.pageUrl.trim();
+          const hasPattern = rawPattern.includes("{page}");
+          const plannedUrls = hasPattern ? buildPaginatedUrls(rawPattern, form.startPage, form.maxPages) : [rawPattern];
+          const maxSteps = Math.min(8, Math.max(1, form.maxPages));
+          const collected: { sourceUrl: string; harvest: PageHarvest }[] = [];
+          const visited = new Set<string>();
+          let nextUrl: string | null = plannedUrls[0] ?? null;
+
+          for (let step = 0; step < maxSteps && nextUrl; step += 1) {
+            if (run !== runRef.current) return;
+            if (visited.has(nextUrl)) break;
+            visited.add(nextUrl);
+            setProgress(`Đang quét trang ${step + 1}/${maxSteps}…`);
+
+            const pageRes = await readPage({
+              data: { ...commonPayload, url: nextUrl },
+            });
+            if (run !== runRef.current) return;
+            collected.push({ sourceUrl: nextUrl, harvest: pageRes });
+            const merged = mergeHarvestBatches(collected, false);
+            const title = collected[0]?.harvest.title || describeForm(form);
+            setSheet({
+              source: "page",
+              title,
+              note: `Đã quét ${collected.length} trang liên tiếp · tổng ${merged.rows.length} dòng.`,
+              total: null,
+              columns: merged.columns,
+              rows: merged.rows,
+            });
+
+            if (hasPattern) {
+              nextUrl = plannedUrls[step + 1] ?? null;
+            } else {
+              nextUrl = pageRes.nextPageUrl ?? null;
+            }
+          }
+
+          if (run !== runRef.current) return;
+          const finalMerged = mergeHarvestBatches(collected, false);
+          const title = collected[0]?.harvest.title || describeForm(form);
+          setHistory((current) =>
+            [{ id: crypto.randomUUID(), at: new Date().toISOString(), label: title, form, count: finalMerged.rows.length }, ...current].slice(
+              0,
+              8,
+            ),
+          );
+          return;
+        }
+
+        // Single page mode
+        setProgress("Đang quét dữ liệu trang…");
         const result = await readPage({
           data: {
+            ...commonPayload,
             url: form.pageUrl.trim(),
-            rowSelector: form.rowSelector.trim(),
-            targetId: form.targetId || "auto",
-            userAgent: form.userAgent,
           },
         });
         if (run !== runRef.current) return;
@@ -474,6 +681,8 @@ export function HarvestDesk() {
                         pageUrl: preset.url,
                         targetId: preset.targetId,
                         rowSelector: preset.rowSelector,
+                        crawlMode: "single",
+                        useCustomSchema: false,
                       });
                     }}
                   >
@@ -481,26 +690,50 @@ export function HarvestDesk() {
                   </button>
                 ))}
               </div>
-              <Field label="Địa chỉ trang (HTML / JSON / RSS / Sitemap)">
-                <input
-                  className={control}
-                  type="url"
-                  required
-                  placeholder="https://…"
-                  value={form.pageUrl}
-                  onChange={(event) => {
-                    setInspection(null);
-                    patch({ pageUrl: event.target.value, targetId: "auto" });
-                  }}
-                />
-              </Field>
+
+              <CustomScraperBuilder
+                form={form}
+                userTemplates={userTemplates}
+                onPatch={patch}
+                onSaveTemplate={saveUserTemplate}
+                onDeleteTemplate={deleteUserTemplate}
+                onImportTemplate={importUserTemplate}
+                onNotice={setNotice}
+              />
+
+              {form.crawlMode !== "batch" && (
+                <Field
+                  label={
+                    form.crawlMode === "pagination"
+                      ? "Địa chỉ trang (hỗ trợ chèn {page})"
+                      : "Địa chỉ trang (HTML / JSON / RSS / Sitemap)"
+                  }
+                >
+                  <input
+                    className={control}
+                    type={form.crawlMode === "pagination" && form.pageUrl.includes("{page}") ? "text" : "url"}
+                    required
+                    placeholder="https://…"
+                    value={form.pageUrl}
+                    onChange={(event) => {
+                      setInspection(null);
+                      patch({ pageUrl: event.target.value, targetId: "auto" });
+                    }}
+                  />
+                </Field>
+              )}
 
               <SiteInspectorPanel
                 inspection={inspection}
                 inspecting={inspecting}
                 selectedTargetId={form.targetId}
                 selectedSelector={form.rowSelector}
-                disabled={pending || !form.pageUrl.trim()}
+                disabled={
+                  pending ||
+                  (form.crawlMode === "batch"
+                    ? parseBatchUrls(form.batchUrls).length === 0
+                    : !form.pageUrl.trim())
+                }
                 onInspect={runInspect}
                 onPickSource={pickDiscoveredSource}
               />

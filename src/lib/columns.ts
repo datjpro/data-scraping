@@ -56,4 +56,5 @@ export type PageHarvest = {
   note: string | null;
   columns: Column[];
   rows: HarvestRow[];
+  nextPageUrl?: string | null;
 };
