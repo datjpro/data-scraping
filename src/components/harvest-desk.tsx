@@ -7,6 +7,7 @@ import {
   POPULAR_REGION_IDS,
   PRESETS,
   REGIONS,
+  WEB_PRESETS,
   categoryName,
   regionName,
   showSpecColumns,
@@ -14,7 +15,9 @@ import {
   type SourceId,
 } from "@/lib/catalog";
 import { CHOTOT_COLUMNS, defaultHiddenKeys, type Column, type HarvestRow } from "@/lib/columns";
-import { fetchChototPage, scrapeWebPage } from "@/lib/harvest.functions";
+import { fetchChototPage, inspectWebPage, scrapeWebPage } from "@/lib/harvest.functions";
+import { SiteInspectorPanel } from "@/components/site-inspector-panel";
+import type { DiscoveredSource, PageInspection } from "@/lib/web-inspector";
 import { copyTable, downloadCsv, downloadJson, downloadXlsx, median, pricedValues } from "@/lib/export-file";
 import { errorText, fileStamp, formatTrieu, formatVnd, parseTrieu } from "@/lib/format";
 
@@ -71,9 +74,12 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 export function HarvestDesk() {
   const readChotot = useServerFn(fetchChototPage);
   const readPage = useServerFn(scrapeWebPage);
+  const inspectPage = useServerFn(inspectWebPage);
   const runRef = useRef(0);
   const [ready, setReady] = useState(false);
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  const [inspection, setInspection] = useState<PageInspection | null>(null);
+  const [inspecting, setInspecting] = useState(false);
   const [hidden, setHidden] = useState<string[]>(() => defaultHiddenKeys(true));
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -95,7 +101,7 @@ export function HarvestDesk() {
           sheet?: SheetState | null;
           history?: HistoryItem[];
         };
-        if (saved.form) setForm(saved.form);
+        if (saved.form) setForm({ ...DEFAULT_FORM, ...saved.form });
         if (saved.hidden) setHidden(saved.hidden);
         if (saved.sheet) setSheet(saved.sheet);
         if (saved.history) setHistory(saved.history);
@@ -152,6 +158,44 @@ export function HarvestDesk() {
     setProgress("");
   }
 
+  async function runInspect() {
+    const url = form.pageUrl.trim();
+    if (!url) {
+      setError("Dán địa chỉ trang web trước khi bấm Khám phá.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setInspecting(true);
+    try {
+      const found = await inspectPage({
+        data: { url, userAgent: form.userAgent },
+      });
+      setInspection(found);
+      if (found.sources.length > 0) {
+        const first = found.sources[0];
+        if (first.kind === "repeating-cards" && first.selector) {
+          patch({ targetId: "auto", rowSelector: first.selector });
+        } else {
+          patch({ targetId: first.id, rowSelector: "" });
+        }
+      }
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setInspecting(false);
+    }
+  }
+
+  function pickDiscoveredSource(source: DiscoveredSource) {
+    if (source.kind === "repeating-cards" && source.selector) {
+      patch({ targetId: "auto", rowSelector: source.selector });
+    } else {
+      patch({ targetId: source.id, rowSelector: "" });
+    }
+    setNotice(`Đã chọn nguồn: ${source.label}. Bấm Gặt dữ liệu để lấy bảng.`);
+  }
+
   async function harvest(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
@@ -163,10 +207,17 @@ export function HarvestDesk() {
     if (form.source === "page") {
       const run = ++runRef.current;
       setPending(true);
-      setProgress("Đang đọc trang…");
+      setProgress("Đang quét dữ liệu trang…");
       setSheet(null);
       try {
-        const result = await readPage({ data: { url: form.pageUrl.trim(), rowSelector: form.rowSelector.trim() } });
+        const result = await readPage({
+          data: {
+            url: form.pageUrl.trim(),
+            rowSelector: form.rowSelector.trim(),
+            targetId: form.targetId || "auto",
+            userAgent: form.userAgent,
+          },
+        });
         if (run !== runRef.current) return;
         const title = result.title || describeForm(form);
         setSheet({
@@ -411,27 +462,104 @@ export function HarvestDesk() {
             </>
           ) : (
             <>
-              <Field label="Địa chỉ trang">
+              <div className="flex flex-wrap gap-2">
+                {WEB_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="min-h-11 rounded-full border border-line bg-sheet px-3 text-sm text-ink hover:border-ink"
+                    onClick={() => {
+                      setInspection(null);
+                      patch({
+                        pageUrl: preset.url,
+                        targetId: preset.targetId,
+                        rowSelector: preset.rowSelector,
+                      });
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <Field label="Địa chỉ trang (HTML / JSON / RSS / Sitemap)">
                 <input
                   className={control}
                   type="url"
                   required
                   placeholder="https://…"
                   value={form.pageUrl}
-                  onChange={(event) => patch({ pageUrl: event.target.value })}
+                  onChange={(event) => {
+                    setInspection(null);
+                    patch({ pageUrl: event.target.value, targetId: "auto" });
+                  }}
                 />
               </Field>
-              <Field label="Bộ chọn CSS, nếu cần">
+
+              <SiteInspectorPanel
+                inspection={inspection}
+                inspecting={inspecting}
+                selectedTargetId={form.targetId}
+                selectedSelector={form.rowSelector}
+                disabled={pending || !form.pageUrl.trim()}
+                onInspect={runInspect}
+                onPickSource={pickDiscoveredSource}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Chế độ trích xuất">
+                  <select
+                    className={control}
+                    value={form.rowSelector.trim() ? "selector" : form.targetId}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (val === "selector") {
+                        patch({ targetId: "auto" });
+                      } else {
+                        patch({ targetId: val, rowSelector: "" });
+                      }
+                    }}
+                  >
+                    <option value="auto">Tự động nhận diện</option>
+                    <option value="json-ld">Schema.org (JSON-LD)</option>
+                    <option value="rss">RSS / Atom / Sitemap</option>
+                    <option value="table:0">Bảng HTML đầu tiên</option>
+                    <option value="links">Mọi liên kết & tài liệu</option>
+                    <option value="meta">Thông tin Meta / OpenGraph</option>
+                    {form.targetId.startsWith("next-data:") && (
+                      <option value={form.targetId}>Next.js ({form.targetId.replace("next-data:", "")})</option>
+                    )}
+                    {form.targetId.startsWith("json:") && (
+                      <option value={form.targetId}>JSON ({form.targetId.replace("json:", "")})</option>
+                    )}
+                    {form.targetId.startsWith("table:") && form.targetId !== "table:0" && (
+                      <option value={form.targetId}>Bảng HTML #{Number(form.targetId.slice(6)) + 1}</option>
+                    )}
+                    <option value="selector">Theo bộ chọn CSS</option>
+                  </select>
+                </Field>
+                <Field label="Giả lập trình duyệt">
+                  <select
+                    className={control}
+                    value={form.userAgent}
+                    onChange={(event) => patch({ userAgent: event.target.value as "desktop" | "mobile" })}
+                  >
+                    <option value="desktop">Máy tính (Desktop)</option>
+                    <option value="mobile">Di động (Mobile)</option>
+                  </select>
+                </Field>
+              </div>
+
+              <Field label="Bộ chọn CSS dòng (tùy chọn)">
                 <input
                   className={control}
-                  placeholder="article, .product, table tr"
+                  placeholder="article.card, .product-item, table tr…"
                   value={form.rowSelector}
-                  maxLength={120}
+                  maxLength={160}
                   onChange={(event) => patch({ rowSelector: event.target.value })}
                 />
               </Field>
               <p className="text-sm text-pretty text-muted">
-                Đọc bảng, JSON hoặc các khối lặp trên trang công khai. Trang dựng hoàn toàn bằng JavaScript có thể trống.
+                Bấm Khám phá để dò tự động các bảng HTML, thẻ sản phẩm lặp lại, JSON-LD, Next.js SSR hoặc RSS trên trang.
               </p>
             </>
           )}
