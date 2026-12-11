@@ -1,4 +1,7 @@
-import type { Column, HarvestRow } from "@/lib/columns";
+import type { Column, HarvestRow } from "./columns.ts";
+import { analyzeDealsAndDuplicates } from "./deal-analyzer.ts";
+import { buildMarketBreakdown } from "./market-analytics.ts";
+import type { WatchlistItem } from "./snapshots-and-diff.ts";
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -39,29 +42,76 @@ export function median(values: number[]): number | null {
 
 function summaryRows(columns: Column[], rows: HarvestRow[], title: string): (string | number)[][] {
   const prices = pricedValues(rows);
-  const mid = median(prices);
+  const deals = analyzeDealsAndDuplicates(rows);
+  const breakdown = buildMarketBreakdown(rows);
   const average = prices.length ? prices.reduce((sum, price) => sum + price, 0) / prices.length : null;
   return [
-    ["Nguồn", title],
-    ["Số dòng", rows.length],
-    ["Số tin có giá", prices.length],
+    ["Báo cáo nguồn", title],
+    ["Thời điểm xuất", new Date().toLocaleString("vi-VN")],
+    ["Tổng số dòng", rows.length],
+    ["Số dòng có giá", prices.length],
     ["Giá thấp nhất", prices.length ? Math.min(...prices) : ""],
-    ["Trung vị", mid ?? ""],
-    ["Trung bình", average != null ? Math.round(average) : ""],
+    ["Phân vị 25% (P25)", deals.p25 != null ? Math.round(deals.p25) : ""],
+    ["Trung vị thị trường (đã lọc giá ảo)", deals.cleanMedian != null ? Math.round(deals.cleanMedian) : ""],
+    ["Giá trung bình", average != null ? Math.round(average) : ""],
+    ["Phân vị 75% (P75)", deals.p75 != null ? Math.round(deals.p75) : ""],
     ["Giá cao nhất", prices.length ? Math.max(...prices) : ""],
-    ["Cột xuất", columns.map((column) => column.label).join(", ")],
+    ["Số mục Giá hời (<= -12%)", deals.greatCount],
+    ["Số mục nghi giá ảo", deals.baitCount],
+    ["Số mục trùng lặp", deals.duplicateCount],
+    ["Tin Cá nhân / Cửa hàng", `${breakdown.personalCount} / ${breakdown.shopCount}`],
+    ["Các cột dữ liệu", columns.map((column) => column.label).join(", ")],
   ];
 }
 
-export async function downloadXlsx(filename: string, title: string, columns: Column[], rows: HarvestRow[]) {
+export async function downloadXlsx(
+  filename: string,
+  title: string,
+  columns: Column[],
+  rows: HarvestRow[],
+  watchlist: WatchlistItem[] = [],
+) {
   const XLSX = await import("xlsx");
   const book = XLSX.utils.book_new();
+
   const sheet = XLSX.utils.aoa_to_sheet(matrix(columns, rows));
   sheet["!cols"] = columns.map((column) => ({
-    wch: column.key === "title" || column.key === "text" ? 42 : column.key === "body" ? 64 : column.kind === "url" ? 36 : 18,
+    wch: column.key === "title" || column.key === "text" ? 44 : column.key === "body" ? 64 : column.kind === "url" ? 38 : 18,
   }));
-  XLSX.utils.book_append_sheet(book, sheet, "Tin rao");
-  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(summaryRows(columns, rows, title)), "Tom tat");
+  XLSX.utils.book_append_sheet(book, sheet, "Du lieu");
+
+  const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows(columns, rows, title));
+  summarySheet["!cols"] = [{ wch: 34 }, { wch: 48 }];
+  XLSX.utils.book_append_sheet(book, summarySheet, "Tong quan");
+
+  const breakdown = buildMarketBreakdown(rows);
+  if (breakdown.groups.length > 0) {
+    const groupRows: (string | number)[][] = [
+      [breakdown.groupDimensionLabel, "Số lượng", "Giá trung vị"],
+      ...breakdown.groups.map((g) => [g.label, g.count, g.medianPrice != null ? Math.round(g.medianPrice) : ""]),
+    ];
+    const groupSheet = XLSX.utils.aoa_to_sheet(groupRows);
+    groupSheet["!cols"] = [{ wch: 28 }, { wch: 14 }, { wch: 20 }];
+    XLSX.utils.book_append_sheet(book, groupSheet, "Phan nhom");
+  }
+
+  if (watchlist.length > 0) {
+    const watchRows: (string | number)[][] = [
+      ["Tiêu đề", "Giá", "Ghi chú cá nhân", "Nguồn mẻ", "Link", "Lưu lúc"],
+      ...watchlist.map((item) => [
+        item.title,
+        item.price ?? "",
+        item.note,
+        item.sourceTitle,
+        item.url ?? "",
+        item.savedAt,
+      ]),
+    ];
+    const watchSheet = XLSX.utils.aoa_to_sheet(watchRows);
+    watchSheet["!cols"] = [{ wch: 42 }, { wch: 18 }, { wch: 32 }, { wch: 24 }, { wch: 38 }, { wch: 22 }];
+    XLSX.utils.book_append_sheet(book, watchSheet, "So ghim");
+  }
+
   const output = XLSX.write(book, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
   downloadBlob(
     new Blob([output], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
@@ -90,6 +140,25 @@ export function downloadJson(filename: string, columns: Column[], rows: HarvestR
     return record;
   });
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), `${filename}.json`);
+}
+
+export function formatMarkdownTable(columns: Column[], rows: HarvestRow[]): string {
+  const escapeMd = (v: string | number) =>
+    String(v)
+      .replace(/\r?\n/g, " ")
+      .replace(/\|/g, "\\|")
+      .trim();
+  const header = `| ${columns.map((c) => escapeMd(c.label)).join(" | ")} |`;
+  const divider = `| ${columns.map((c) => (c.kind === "number" ? "---:" : "---")).join(" | ")} |`;
+  const body = rows.map((row) => {
+    const cells = columns.map((col) => escapeMd(cellExport(col, row)));
+    return `| ${cells.join(" | ")} |`;
+  });
+  return [header, divider, ...body].join("\n");
+}
+
+export async function copyMarkdown(columns: Column[], rows: HarvestRow[]) {
+  await navigator.clipboard.writeText(formatMarkdownTable(columns, rows));
 }
 
 export async function copyTable(columns: Column[], rows: HarvestRow[]) {
