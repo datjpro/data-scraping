@@ -1,0 +1,776 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { Download, FileSpreadsheet, Link2, Search, Square } from "lucide-react";
+import {
+  CATEGORIES,
+  DEFAULT_FORM,
+  POPULAR_REGION_IDS,
+  PRESETS,
+  REGIONS,
+  categoryName,
+  regionName,
+  showSpecColumns,
+  type FormState,
+  type SourceId,
+} from "@/lib/catalog";
+import { CHOTOT_COLUMNS, defaultHiddenKeys, type Column, type HarvestRow } from "@/lib/columns";
+import { fetchChototPage, scrapeWebPage } from "@/lib/harvest.functions";
+import { copyTable, downloadCsv, downloadJson, downloadXlsx, median, pricedValues } from "@/lib/export-file";
+import { errorText, fileStamp, formatTrieu, formatVnd, parseTrieu } from "@/lib/format";
+
+const STORE = "gat.session.v1";
+const control =
+  "min-h-11 w-full rounded-md border border-line bg-sheet px-3 text-base text-ink outline-none focus-visible:border-stamp";
+
+type HistoryItem = {
+  id: string;
+  at: string;
+  label: string;
+  form: FormState;
+  count: number;
+};
+
+type SheetState = {
+  source: SourceId;
+  title: string;
+  note: string | null;
+  total: number | null;
+  columns: Column[];
+  rows: HarvestRow[];
+};
+
+function describeForm(form: FormState): string {
+  if (form.source === "page") {
+    try {
+      return new URL(form.pageUrl).hostname;
+    } catch {
+      return form.pageUrl.trim() || "Trang web";
+    }
+  }
+  const bits: string[] = [];
+  if (form.q.trim()) bits.push(`“${form.q.trim()}”`);
+  bits.push(categoryName(form.category));
+  bits.push(regionName(form.region));
+  const from = form.priceFrom.trim();
+  const to = form.priceTo.trim();
+  if (from && to) bits.push(`${from}–${to} triệu`);
+  else if (from) bits.push(`từ ${from} triệu`);
+  else if (to) bits.push(`đến ${to} triệu`);
+  return bits.join(" · ");
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-medium tracking-wide text-muted uppercase">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function HarvestDesk() {
+  const readChotot = useServerFn(fetchChototPage);
+  const readPage = useServerFn(scrapeWebPage);
+  const runRef = useRef(0);
+  const [ready, setReady] = useState(false);
+  const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  const [hidden, setHidden] = useState<string[]>(() => defaultHiddenKeys(true));
+  const [sheet, setSheet] = useState<SheetState | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<"new" | "price-asc" | "price-desc">("new");
+  const [picked, setPicked] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORE);
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          form?: FormState;
+          hidden?: string[];
+          sheet?: SheetState | null;
+          history?: HistoryItem[];
+        };
+        if (saved.form) setForm(saved.form);
+        if (saved.hidden) setHidden(saved.hidden);
+        if (saved.sheet) setSheet(saved.sheet);
+        if (saved.history) setHistory(saved.history);
+      }
+    } catch {
+      /* keep the PC preset */
+    }
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ form, hidden, sheet, history }));
+    } catch {
+      /* the browser refused the mẻ — the table still stands */
+    }
+  }, [ready, form, hidden, sheet, history]);
+
+  const visible = useMemo(() => (sheet ? sheet.columns.filter((column) => !hidden.includes(column.key)) : []), [sheet, hidden]);
+
+  const view = useMemo(() => {
+    const rows = sheet?.rows ?? [];
+    const needle = filter.trim().toLowerCase();
+    const matched = needle
+      ? rows.filter((row) =>
+          Object.values(row.cells).some((value) => String(value ?? "").toLowerCase().includes(needle)),
+        )
+      : rows;
+    const sorted = [...matched];
+    if (sort === "price-asc" || sort === "price-desc") {
+      sorted.sort((a, b) => {
+        const left = typeof a.cells.price === "number" ? a.cells.price : Number.POSITIVE_INFINITY;
+        const right = typeof b.cells.price === "number" ? b.cells.price : Number.POSITIVE_INFINITY;
+        return sort === "price-asc" ? left - right : right - left;
+      });
+    }
+    return sorted;
+  }, [sheet, filter, sort]);
+
+  const prices = useMemo(() => pricedValues(view), [view]);
+  const mid = median(prices);
+  const bars = useMemo(() => priceBars(prices), [prices]);
+  const exportRows = picked.length ? view.filter((row) => picked.includes(row.id)) : view;
+  const allPicked = view.length > 0 && view.every((row) => picked.includes(row.id));
+
+  function patch(partial: Partial<FormState>) {
+    setForm((current) => ({ ...current, ...partial }));
+  }
+
+  function stop() {
+    runRef.current += 1;
+    setPending(false);
+    setProgress("");
+  }
+
+  async function harvest(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+    setFilter("");
+    setPicked([]);
+    setSort("new");
+
+    if (form.source === "page") {
+      const run = ++runRef.current;
+      setPending(true);
+      setProgress("Đang đọc trang…");
+      setSheet(null);
+      try {
+        const result = await readPage({ data: { url: form.pageUrl.trim(), rowSelector: form.rowSelector.trim() } });
+        if (run !== runRef.current) return;
+        const title = result.title || describeForm(form);
+        setSheet({
+          source: "page",
+          title,
+          note: result.note,
+          total: null,
+          columns: result.columns,
+          rows: result.rows,
+        });
+        setHidden([]);
+        setHistory((current) =>
+          [{ id: crypto.randomUUID(), at: new Date().toISOString(), label: title, form, count: result.rows.length }, ...current].slice(0, 8),
+        );
+      } catch (caught) {
+        if (run === runRef.current) setError(errorText(caught));
+      } finally {
+        if (run === runRef.current) {
+          setPending(false);
+          setProgress("");
+        }
+      }
+      return;
+    }
+
+    let priceFromVnd: number | null;
+    let priceToVnd: number | null;
+    try {
+      priceFromVnd = parseTrieu(form.priceFrom);
+      priceToVnd = parseTrieu(form.priceTo);
+    } catch (caught) {
+      setError(errorText(caught));
+      return;
+    }
+    if (priceFromVnd != null && priceToVnd != null && priceFromVnd > priceToVnd) {
+      setError("Giá từ đang cao hơn giá đến.");
+      return;
+    }
+
+    const run = ++runRef.current;
+    const pages = form.pages;
+    const title = describeForm(form);
+    setPending(true);
+    setSheet({
+      source: "chotot",
+      title,
+      note: null,
+      total: null,
+      columns: CHOTOT_COLUMNS,
+      rows: [],
+    });
+    setHidden(defaultHiddenKeys(showSpecColumns(form.category, form.q)));
+
+    const seen = new Set<string>();
+    const gathered: HarvestRow[] = [];
+    try {
+      for (let page = 0; page < pages; page += 1) {
+        if (run !== runRef.current) return;
+        setProgress(`Đang đọc trang ${page + 1}/${pages}`);
+        const result = await readChotot({
+          data: {
+            q: form.q.trim(),
+            category: form.category,
+            region: form.region,
+            priceFromVnd,
+            priceToVnd,
+            offset: page * 50,
+          },
+        });
+        if (run !== runRef.current) return;
+        for (const row of result.rows) {
+          if (seen.has(row.id)) continue;
+          seen.add(row.id);
+          gathered.push(row);
+        }
+        const note =
+          result.total != null && result.total >= 10_000
+            ? "Chợ Tốt chỉ báo tới 10.000 tin. Siết từ khóa hoặc danh mục nếu muốn mẻ sạch hơn."
+            : null;
+        setSheet({
+          source: "chotot",
+          title,
+          note,
+          total: result.total,
+          columns: CHOTOT_COLUMNS,
+          rows: [...gathered],
+        });
+        if (result.rawCount < 50) break;
+        if (result.total != null && (page + 1) * 50 >= result.total) break;
+      }
+      if (run !== runRef.current) return;
+      if (gathered.length === 0) {
+        setError("Không có tin nào trong khoảng này. Nới giá, đổi tỉnh, hoặc bỏ từ khóa.");
+      } else {
+        setHistory((current) =>
+          [{ id: crypto.randomUUID(), at: new Date().toISOString(), label: title, form, count: gathered.length }, ...current].slice(0, 8),
+        );
+      }
+    } catch (caught) {
+      if (run === runRef.current) setError(errorText(caught));
+    } finally {
+      if (run === runRef.current) {
+        setPending(false);
+        setProgress("");
+      }
+    }
+  }
+
+  async function exportAs(kind: "xlsx" | "csv" | "json" | "copy") {
+    if (!sheet || exportRows.length === 0 || visible.length === 0) return;
+    const filename = fileStamp(sheet.title);
+    try {
+      if (kind === "xlsx") await downloadXlsx(filename, sheet.title, visible, exportRows);
+      if (kind === "csv") downloadCsv(filename, visible, exportRows);
+      if (kind === "json") downloadJson(filename, visible, exportRows);
+      if (kind === "copy") {
+        await copyTable(visible, exportRows);
+        setNotice("Đã chép bảng. Dán vào Excel hoặc Google Sheet.");
+        return;
+      }
+      setNotice(`Đã xuất ${exportRows.length} dòng, ${visible.length} cột.`);
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  }
+
+  const popular = POPULAR_REGION_IDS.map((id) => REGIONS.find((region) => region.id === id)).filter(
+    (region): region is { id: string; name: string } => Boolean(region),
+  );
+  const rest = REGIONS.filter((region) => !POPULAR_REGION_IDS.includes(region.id));
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-line">
+        <div className="mx-auto flex max-w-6xl items-end justify-between gap-4 px-4 py-5 lg:px-6">
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-md bg-stamp font-display text-2xl text-sheet">
+              G
+            </span>
+            <div>
+              <p className="text-xs font-medium tracking-wide text-muted uppercase">Sổ tin rao</p>
+              <h1 className="font-display text-4xl leading-none text-ink">Gặt</h1>
+            </div>
+          </div>
+          <p className="hidden max-w-xs text-right text-sm text-pretty text-muted sm:block">
+            Lọc tin theo giá, tách cấu hình, xuất đúng các cột đang bật.
+          </p>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-12 lg:px-6">
+        <form onSubmit={harvest} className="flex flex-col gap-4 lg:col-span-4">
+          <div className="flex rounded-md border border-line bg-sheet p-1">
+            <SourceButton active={form.source === "chotot"} onClick={() => patch({ source: "chotot" })}>
+              Chợ Tốt
+            </SourceButton>
+            <SourceButton active={form.source === "page"} onClick={() => patch({ source: "page" })}>
+              Trang khác
+            </SourceButton>
+          </div>
+
+          {form.source === "chotot" ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="min-h-11 rounded-full border border-line bg-sheet px-3 text-sm text-ink hover:border-ink"
+                    onClick={() => patch(preset.form)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <Field label="Từ khóa">
+                <input
+                  className={control}
+                  value={form.q}
+                  placeholder="pc cũ, i5, rtx 3060…"
+                  maxLength={80}
+                  onChange={(event) => patch({ q: event.target.value })}
+                />
+              </Field>
+              <Field label="Danh mục">
+                <select className={control} value={form.category} onChange={(event) => patch({ category: event.target.value })}>
+                  {CATEGORIES.map((category) => (
+                    <option key={category.id || "all"} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Tỉnh thành">
+                <select className={control} value={form.region} onChange={(event) => patch({ region: event.target.value })}>
+                  <option value="">Toàn quốc</option>
+                  {popular.map((region) => (
+                    <option key={region.id} value={region.id}>
+                      {region.name}
+                    </option>
+                  ))}
+                  <option disabled>────────</option>
+                  {rest.map((region) => (
+                    <option key={region.id} value={region.id}>
+                      {region.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Giá từ (triệu)">
+                  <input
+                    className={control}
+                    inputMode="decimal"
+                    value={form.priceFrom}
+                    placeholder="10"
+                    onChange={(event) => patch({ priceFrom: event.target.value })}
+                  />
+                </Field>
+                <Field label="Đến (triệu)">
+                  <input
+                    className={control}
+                    inputMode="decimal"
+                    value={form.priceTo}
+                    placeholder="18"
+                    onChange={(event) => patch({ priceTo: event.target.value })}
+                  />
+                </Field>
+              </div>
+              <Field label="Độ sâu">
+                <select
+                  className={control}
+                  value={String(form.pages)}
+                  onChange={(event) => patch({ pages: Number(event.target.value) })}
+                >
+                  <option value="1">1 trang · khoảng 50 tin</option>
+                  <option value="2">2 trang · khoảng 100 tin</option>
+                  <option value="4">4 trang · khoảng 200 tin</option>
+                  <option value="6">6 trang · khoảng 300 tin</option>
+                </select>
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="Địa chỉ trang">
+                <input
+                  className={control}
+                  type="url"
+                  required
+                  placeholder="https://…"
+                  value={form.pageUrl}
+                  onChange={(event) => patch({ pageUrl: event.target.value })}
+                />
+              </Field>
+              <Field label="Bộ chọn CSS, nếu cần">
+                <input
+                  className={control}
+                  placeholder="article, .product, table tr"
+                  value={form.rowSelector}
+                  maxLength={120}
+                  onChange={(event) => patch({ rowSelector: event.target.value })}
+                />
+              </Field>
+              <p className="text-sm text-pretty text-muted">
+                Đọc bảng, JSON hoặc các khối lặp trên trang công khai. Trang dựng hoàn toàn bằng JavaScript có thể trống.
+              </p>
+            </>
+          )}
+
+          {pending ? (
+            <button type="button" onClick={stop} className="min-h-11 rounded-md border border-ink bg-ink px-4 font-medium text-sheet">
+              <span className="inline-flex items-center justify-center gap-2">
+                <Square className="size-4" aria-hidden="true" />
+                Dừng
+              </span>
+            </button>
+          ) : (
+            <button type="submit" className="min-h-11 rounded-md bg-stamp px-4 font-medium text-sheet hover:bg-stamp/90">
+              Gặt tin
+            </button>
+          )}
+          <p className="min-h-5 text-sm text-muted" aria-live="polite">
+            {progress || "Chỉ đọc tin công khai. Không lấy số điện thoại."}
+          </p>
+
+          {history.length > 0 && (
+            <div className="border-t border-line pt-4">
+              <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">Mẻ gần đây</p>
+              <ul className="flex flex-col gap-1">
+                {history.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="min-h-11 w-full rounded-md px-2 text-left hover:bg-ink/5"
+                      onClick={() => patch(item.form)}
+                    >
+                      <span className="block truncate text-sm text-ink">{item.label}</span>
+                      <span className="block text-xs text-muted tabular-nums">{item.count} dòng</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </form>
+
+        <section className="min-w-0 lg:col-span-8">
+          {error && (
+            <p className="mb-4 rounded-md border border-stamp bg-sheet px-3 py-3 text-sm text-stamp" role="alert">
+              {error}
+            </p>
+          )}
+
+          {!sheet || (sheet.rows.length === 0 && !pending) ? (
+            <div className="border border-dashed border-line bg-sheet px-6 py-16 text-center">
+              <p className="font-display text-3xl text-ink">Chưa có mẻ nào</p>
+              <p className="mx-auto mt-3 max-w-md text-pretty text-muted">
+                Phiếu đang để máy tính để bàn, 10–18 triệu, TP.HCM. Bấm Gặt tin để kéo tin thật, rồi xuất Excel theo CPU, RAM, VGA.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="truncate font-display text-3xl text-ink">{sheet.title}</h2>
+                  <p className="text-sm text-muted">
+                    {sheet.total != null
+                      ? `Khoảng ${sheet.total.toLocaleString("vi-VN")} tin khớp · đang giữ ${sheet.rows.length}`
+                      : `${sheet.rows.length} dòng`}
+                    {picked.length > 0 ? ` · đã chọn ${picked.length}` : ""}
+                  </p>
+                </div>
+              </div>
+
+              {prices.length > 0 && (
+                <div className="grid grid-cols-2 gap-4 border border-line bg-sheet p-4 sm:grid-cols-4">
+                  <Stat label="Có giá" value={String(prices.length)} />
+                  <Stat label="Thấp nhất" value={formatTrieu(Math.min(...prices))} />
+                  <Stat label="Trung vị" value={mid != null ? formatTrieu(mid) : "—"} />
+                  <Stat label="Cao nhất" value={formatTrieu(Math.max(...prices))} />
+                </div>
+              )}
+
+              {bars.length > 1 && (
+                <ul className="flex flex-col gap-2">
+                  {bars.map((bar) => (
+                    <li key={bar.label} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 text-xs text-muted">
+                      <span className="tabular-nums">{bar.label}</span>
+                      <span className="h-2 overflow-hidden rounded-full bg-line">
+                        <span className="block h-full bg-stamp" style={{ width: `${bar.pct}%` }} />
+                      </span>
+                      <span className="text-right tabular-nums text-ink">{bar.count}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {sheet.note && <p className="text-sm text-pretty text-muted">{sheet.note}</p>}
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <label className="relative min-w-0 flex-1">
+                  <span className="sr-only">Lọc trong mẻ</span>
+                  <Search className="pointer-events-none absolute top-3 left-3 size-4 text-muted" aria-hidden="true" />
+                  <input
+                    className={`${control} pl-9`}
+                    value={filter}
+                    placeholder="Lọc trong mẻ: 3060, Thủ Đức, i5…"
+                    onChange={(event) => setFilter(event.target.value)}
+                  />
+                </label>
+                <label className="sm:w-44">
+                  <span className="sr-only">Sắp xếp</span>
+                  <select className={control} value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+                    <option value="new">Mới gặt</option>
+                    <option value="price-asc">Giá tăng</option>
+                    <option value="price-desc">Giá giảm</option>
+                  </select>
+                </label>
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">Cột đưa vào file</p>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {sheet.columns.map((column) => {
+                    const on = !hidden.includes(column.key);
+                    return (
+                      <button
+                        key={column.key}
+                        type="button"
+                        aria-pressed={on}
+                        className={
+                          on
+                            ? "min-h-11 shrink-0 rounded-full border border-stamp bg-stamp px-3 text-sm text-sheet"
+                            : "min-h-11 shrink-0 rounded-full border border-line bg-sheet px-3 text-sm text-ink"
+                        }
+                        onClick={() =>
+                          setHidden((current) =>
+                            current.includes(column.key) ? current.filter((key) => key !== column.key) : [...current, column.key],
+                          )
+                        }
+                      >
+                        {column.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <ExportButton onClick={() => exportAs("xlsx")} disabled={exportRows.length === 0 || visible.length === 0}>
+                  <FileSpreadsheet className="size-4" aria-hidden="true" />
+                  Excel
+                </ExportButton>
+                <ExportButton onClick={() => exportAs("csv")} disabled={exportRows.length === 0 || visible.length === 0}>
+                  <Download className="size-4" aria-hidden="true" />
+                  CSV
+                </ExportButton>
+                <ExportButton onClick={() => exportAs("json")} disabled={exportRows.length === 0 || visible.length === 0}>
+                  JSON
+                </ExportButton>
+                <ExportButton onClick={() => exportAs("copy")} disabled={exportRows.length === 0 || visible.length === 0}>
+                  Chép bảng
+                </ExportButton>
+              </div>
+              <p className="text-sm text-muted" aria-live="polite">
+                {notice ||
+                  (visible.length === 0
+                    ? "Bật ít nhất một cột trước khi xuất."
+                    : picked.length
+                      ? `File sẽ có ${exportRows.length} dòng đã chọn.`
+                      : "Không chọn dòng thì file lấy mọi dòng đang hiện.")}
+              </p>
+
+              <div className="overflow-x-auto border border-line bg-sheet">
+                <table className="w-full border-collapse text-left text-sm">
+                  <caption className="sr-only">Tin đã gặt</caption>
+                  <thead className="bg-paper text-xs text-muted">
+                    <tr>
+                      <th className="w-12 px-3 py-3">
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={allPicked}
+                          aria-label="Chọn mọi dòng đang hiện"
+                          onChange={() => setPicked(allPicked ? [] : view.map((row) => row.id))}
+                        />
+                      </th>
+                      {visible.map((column) => (
+                        <th key={column.key} className="px-3 py-3 font-medium whitespace-nowrap">
+                          {column.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.map((row) => (
+                      <tr key={row.id} className="border-t border-line align-top">
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            className="size-4"
+                            checked={picked.includes(row.id)}
+                            aria-label="Chọn dòng"
+                            onChange={() =>
+                              setPicked((current) =>
+                                current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id],
+                              )
+                            }
+                          />
+                        </td>
+                        {visible.map((column) => (
+                          <td key={column.key} className="max-w-xs px-3 py-3 text-ink">
+                            <CellView column={column} row={row} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {view.length === 0 && (
+                      <tr>
+                        <td colSpan={Math.max(visible.length + 1, 1)} className="px-3 py-8 text-center text-muted">
+                          {pending ? "Đang kéo tin…" : "Không còn dòng nào khớp ô lọc."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function SourceButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={
+        active
+          ? "min-h-11 flex-1 rounded-sm bg-ink text-sm font-medium text-sheet"
+          : "min-h-11 flex-1 rounded-sm text-sm text-muted"
+      }
+    >
+      {children}
+    </button>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="truncate font-display text-2xl text-brass tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+function ExportButton({
+  children,
+  onClick,
+  disabled,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-sheet px-3 text-sm text-ink hover:border-ink disabled:opacity-50"
+    >
+      {children}
+    </button>
+  );
+}
+
+function CellView({ column, row }: { column: Column; row: HarvestRow }) {
+  const value = row.cells[column.key];
+  if (value == null || value === "") return <span className="text-muted">—</span>;
+  if (column.kind === "image" && typeof value === "string") {
+    return (
+      <img
+        src={value}
+        alt=""
+        className="size-11 rounded-sm object-cover"
+        loading="lazy"
+        onError={(event) => {
+          event.currentTarget.style.display = "none";
+        }}
+      />
+    );
+  }
+  if (column.kind === "url" && typeof value === "string") {
+    return (
+      <a href={value} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-stamp underline underline-offset-2">
+        <Link2 className="size-4" aria-hidden="true" />
+        Mở
+      </a>
+    );
+  }
+  if (column.kind === "number" && typeof value === "number") {
+    return <span className="whitespace-nowrap tabular-nums">{column.key === "price" ? formatVnd(value) : value.toLocaleString("vi-VN")}</span>;
+  }
+  if (column.key === "title" && typeof row.cells.url === "string") {
+    return (
+      <a href={row.cells.url} target="_blank" rel="noreferrer" className="line-clamp-2 font-medium text-ink underline decoration-line underline-offset-2">
+        {String(value)}
+      </a>
+    );
+  }
+  return <span className={column.key === "body" || column.key === "text" ? "line-clamp-3" : "line-clamp-2"}>{String(value)}</span>;
+}
+
+function trieuTick(value: number): string {
+  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(value / 1_000_000);
+}
+
+function priceBars(prices: number[]): { label: string; count: number; pct: number }[] {
+  if (prices.length < 4) return [];
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  if (min === max) return [{ label: formatTrieu(min), count: prices.length, pct: 100 }];
+  const steps = 4;
+  const span = (max - min) / steps;
+  const buckets = Array.from({ length: steps }, (_, index) => ({
+    from: min + span * index,
+    to: index === steps - 1 ? max : min + span * (index + 1),
+    count: 0,
+  }));
+  for (const price of prices) {
+    let index = Math.floor((price - min) / span);
+    if (index >= steps) index = steps - 1;
+    buckets[index].count += 1;
+  }
+  const peak = Math.max(...buckets.map((bucket) => bucket.count));
+  return buckets.map((bucket) => ({
+    label: `${trieuTick(bucket.from)}–${trieuTick(bucket.to)} tr`,
+    count: bucket.count,
+    pct: peak ? Math.max(6, Math.round((bucket.count / peak) * 100)) : 0,
+  }));
+}
