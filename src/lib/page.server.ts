@@ -2,6 +2,11 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { PageHarvest } from "@/lib/columns";
 import {
+  detectNextPageUrl,
+  extractWithCustomRules,
+  type CustomFieldRule,
+} from "@/lib/custom-scraper";
+import {
   extractPayload,
   inspectPayload,
   type ExtractTargetOptions,
@@ -164,15 +169,36 @@ export async function inspectPublicPage(rawUrl: string, fetchOpts?: FetchOptions
 export async function readWebPage(
   rawUrl: string,
   rowSelector: string,
-  extra: ExtractTargetOptions & FetchOptions = {},
+  extra: ExtractTargetOptions &
+    FetchOptions & {
+      useCustomSchema?: boolean;
+      customFields?: CustomFieldRule[];
+      nextSelector?: string;
+    } = {},
 ): Promise<PageHarvest> {
   const loaded = await fetchPublic(rawUrl, {
     userAgent: extra.userAgent,
     acceptLanguage: extra.acceptLanguage,
   });
-  return extractPayload(loaded.text, loaded.url, loaded.type, {
+
+  const isHtml = loaded.type.includes("html") || loaded.text.includes("<html") || loaded.text.includes("<body");
+  const nextPageUrl = isHtml ? detectNextPageUrl(loaded.text, loaded.url, extra.nextSelector) : null;
+
+  if (extra.useCustomSchema && extra.customFields && extra.customFields.length > 0) {
+    const customHarvest = extractWithCustomRules(
+      loaded.text,
+      loaded.url,
+      rowSelector || extra.rowSelector || "",
+      extra.customFields,
+      extra.maxRows,
+    );
+    return { ...customHarvest, nextPageUrl };
+  }
+
+  const harvest = extractPayload(loaded.text, loaded.url, loaded.type, {
     targetId: extra.targetId,
     rowSelector: rowSelector || extra.rowSelector,
     maxRows: extra.maxRows,
   });
+  return { ...harvest, nextPageUrl };
 }

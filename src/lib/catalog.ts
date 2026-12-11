@@ -1,3 +1,5 @@
+import type { CrawlMode, CustomFieldRule } from "./custom-scraper.ts";
+
 export type SourceId = "chotot" | "page";
 
 export type FormState = {
@@ -12,6 +14,13 @@ export type FormState = {
   rowSelector: string;
   targetId: string;
   userAgent: "desktop" | "mobile";
+  crawlMode: CrawlMode;
+  batchUrls: string;
+  startPage: number;
+  maxPages: number;
+  nextSelector: string;
+  useCustomSchema: boolean;
+  customFields: CustomFieldRule[];
 };
 
 export type Preset = {
@@ -32,6 +41,17 @@ export const DEFAULT_FORM: FormState = {
   rowSelector: "",
   targetId: "auto",
   userAgent: "desktop",
+  crawlMode: "single",
+  batchUrls: "",
+  startPage: 1,
+  maxPages: 2,
+  nextSelector: "",
+  useCustomSchema: false,
+  customFields: [
+    { id: "default-title", key: "title", label: "Tiêu đề", selector: "h2, h3, a", attr: "text", transform: "text" },
+    { id: "default-price", key: "price", label: "Giá", selector: ".price, [data-price]", attr: "text", transform: "price-vnd" },
+    { id: "default-url", key: "url", label: "Link", selector: "a[href]", attr: "href", transform: "url" },
+  ],
 };
 
 export type WebPreset = {
