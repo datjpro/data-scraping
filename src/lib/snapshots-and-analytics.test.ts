@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HarvestRow } from "./columns.ts";
+import { formatMarkdownTable } from "./export-file.ts";
 import { buildMarketBreakdown } from "./market-analytics.ts";
 import { diffHarvestSnapshots, toggleWatchlistRow } from "./snapshots-and-diff.ts";
 
@@ -62,5 +63,18 @@ describe("buildMarketBreakdown", () => {
     assert.equal(breakdown.groups[0].label, "Thủ Đức");
     assert.equal(breakdown.groups[0].count, 3);
     assert.equal(breakdown.groups[0].medianPrice, 16_000_000);
+  });
+
+  it("formats exported tables cleanly into GitHub/Notion Markdown", () => {
+    const md = formatMarkdownTable(
+      [
+        { key: "title", label: "Sản phẩm", kind: "text" },
+        { key: "price", label: "Giá", kind: "number" },
+      ],
+      [{ id: "1", cells: { title: "Bàn phím | Cơ", price: 1_500_000 } }],
+    );
+    assert.match(md, /\| Sản phẩm \| Giá \|/);
+    assert.match(md, /\| --- \| ---: \|/);
+    assert.match(md, /\| Bàn phím \\\| Cơ \| 1500000 \|/);
   });
 });
