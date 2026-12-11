@@ -1,0 +1,5 @@
+shamefullyHoist: true
+autoInstallPeers: true
+strictPeerDependencies: false
+overrides:
+  nf3: 0.3.17
