@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, FileSpreadsheet, Filter, Link2, Search, Sparkles, Square } from "lucide-react";
+import { Bookmark, Download, FileSpreadsheet, FileText, Filter, Link2, Search, Sparkles, Square } from "lucide-react";
 import {
   CATEGORIES,
   DEFAULT_FORM,
@@ -24,6 +24,11 @@ import {
 import { fetchChototPage, inspectWebPage, scrapeWebPage } from "@/lib/harvest.functions";
 import { CustomScraperBuilder } from "@/components/custom-scraper-builder";
 import { SiteInspectorPanel } from "@/components/site-inspector-panel";
+
+const MarketAnalyticsPanel = lazy(() =>
+  import("@/components/market-analytics-panel").then((mod) => ({ default: mod.MarketAnalyticsPanel })),
+);
+import { WatchlistAndSnapshotsBar, type DiffFilterMode } from "@/components/watchlist-and-snapshots-bar";
 import { buildPaginatedUrls, mergeHarvestBatches, parseBatchUrls } from "@/lib/custom-scraper";
 import { analyzeDealsAndDuplicates, type RowIntelligence } from "@/lib/deal-analyzer";
 import {
@@ -32,10 +37,20 @@ import {
   type EnrichDomain,
 } from "@/lib/domain-extractors";
 import type { ScraperTemplate } from "@/lib/scraper-templates";
+import {
+  createSnapshotRecord,
+  diffHarvestSnapshots,
+  toggleWatchlistRow,
+  type RowDiffInfo,
+  type SavedSnapshot,
+  type WatchlistItem,
+} from "@/lib/snapshots-and-diff";
 import type { DiscoveredSource, PageInspection } from "@/lib/web-inspector";
 
 const TEMPLATES_STORE = "gat.templates.v1";
-import { copyTable, downloadCsv, downloadJson, downloadXlsx, median, pricedValues } from "@/lib/export-file";
+const SNAPSHOTS_STORE = "gat.snapshots.v1";
+const WATCHLIST_STORE = "gat.watchlist.v1";
+import { copyMarkdown, copyTable, downloadCsv, downloadJson, downloadXlsx, median, pricedValues } from "@/lib/export-file";
 import { errorText, fileStamp, formatTrieu, formatVnd, parseTrieu } from "@/lib/format";
 
 const STORE = "gat.session.v1";
@@ -117,6 +132,10 @@ export function HarvestDesk() {
   const [onlyGreatDeals, setOnlyGreatDeals] = useState(false);
   const [onlyPersonalSeller, setOnlyPersonalSeller] = useState(false);
   const [enrichDomain, setEnrichDomain] = useState<EnrichDomain>("auto");
+  const [snapshots, setSnapshots] = useState<SavedSnapshot[]>([]);
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
+  const [compareSnapshotId, setCompareSnapshotId] = useState("");
+  const [diffFilter, setDiffFilter] = useState<DiffFilterMode>("all");
   const [picked, setPicked] = useState<string[]>([]);
 
   useEffect(() => {
@@ -139,6 +158,16 @@ export function HarvestDesk() {
         const parsedTpls = JSON.parse(rawTpls) as ScraperTemplate[];
         if (Array.isArray(parsedTpls)) setUserTemplates(parsedTpls);
       }
+      const rawSnaps = localStorage.getItem(SNAPSHOTS_STORE);
+      if (rawSnaps) {
+        const parsedSnaps = JSON.parse(rawSnaps) as SavedSnapshot[];
+        if (Array.isArray(parsedSnaps)) setSnapshots(parsedSnaps);
+      }
+      const rawWatch = localStorage.getItem(WATCHLIST_STORE);
+      if (rawWatch) {
+        const parsedWatch = JSON.parse(rawWatch) as WatchlistItem[];
+        if (Array.isArray(parsedWatch)) setWatchlist(parsedWatch);
+      }
     } catch {
       /* keep the PC preset */
     }
@@ -150,10 +179,12 @@ export function HarvestDesk() {
     try {
       localStorage.setItem(STORE, JSON.stringify({ form, hidden, sheet, history }));
       localStorage.setItem(TEMPLATES_STORE, JSON.stringify(userTemplates));
+      localStorage.setItem(SNAPSHOTS_STORE, JSON.stringify(snapshots));
+      localStorage.setItem(WATCHLIST_STORE, JSON.stringify(watchlist));
     } catch {
       /* the browser refused the mẻ — the table still stands */
     }
-  }, [ready, form, hidden, sheet, history, userTemplates]);
+  }, [ready, form, hidden, sheet, history, userTemplates, snapshots, watchlist]);
 
   function saveUserTemplate(name: string) {
     const tpl: ScraperTemplate = {
@@ -201,6 +232,15 @@ export function HarvestDesk() {
 
   const dealSummary = useMemo(() => analyzeDealsAndDuplicates(sheet?.rows ?? []), [sheet]);
 
+  const activeDiff = useMemo(() => {
+    if (!sheet || !compareSnapshotId) return null;
+    const base = snapshots.find((s) => s.id === compareSnapshotId);
+    if (!base) return null;
+    return diffHarvestSnapshots(sheet.rows, base.rows);
+  }, [sheet, compareSnapshotId, snapshots]);
+
+  const watchlistIds = useMemo(() => new Set(watchlist.map((w) => w.id)), [watchlist]);
+
   const view = useMemo(() => {
     const rows = sheet?.rows ?? [];
     const needle = filter.trim().toLowerCase();
@@ -209,6 +249,11 @@ export function HarvestDesk() {
       if (hideDupAndBait && (info?.isDuplicate || info?.dealKind === "bait")) return false;
       if (onlyGreatDeals && info?.dealKind !== "great") return false;
       if (onlyPersonalSeller && row.cells.sellerType && row.cells.sellerType !== "Cá nhân") return false;
+      if (activeDiff && diffFilter !== "all") {
+        const d = activeDiff.byRowId.get(row.id);
+        if (diffFilter === "new" && d?.status !== "new") return false;
+        if (diffFilter === "price-down" && d?.status !== "price-down") return false;
+      }
       if (!needle) return true;
       return Object.values(row.cells).some((value) => String(value ?? "").toLowerCase().includes(needle));
     });
@@ -229,11 +274,10 @@ export function HarvestDesk() {
       });
     }
     return sorted;
-  }, [sheet, filter, sort, dealSummary, hideDupAndBait, onlyGreatDeals, onlyPersonalSeller]);
+  }, [sheet, filter, sort, dealSummary, hideDupAndBait, onlyGreatDeals, onlyPersonalSeller, activeDiff, diffFilter]);
 
   const prices = useMemo(() => pricedValues(view), [view]);
   const mid = median(prices);
-  const bars = useMemo(() => priceBars(prices), [prices]);
   const exportRows = picked.length ? view.filter((row) => picked.includes(row.id)) : view;
   const allPicked = view.length > 0 && view.every((row) => picked.includes(row.id));
 
@@ -584,13 +628,18 @@ export function HarvestDesk() {
     );
   }
 
-  async function exportAs(kind: "xlsx" | "csv" | "json" | "copy") {
+  async function exportAs(kind: "xlsx" | "csv" | "json" | "copy" | "markdown") {
     if (!sheet || exportRows.length === 0 || visible.length === 0) return;
     const filename = fileStamp(sheet.title);
     try {
-      if (kind === "xlsx") await downloadXlsx(filename, sheet.title, visible, exportRows);
+      if (kind === "xlsx") await downloadXlsx(filename, sheet.title, visible, exportRows, watchlist);
       if (kind === "csv") downloadCsv(filename, visible, exportRows);
       if (kind === "json") downloadJson(filename, visible, exportRows);
+      if (kind === "markdown") {
+        await copyMarkdown(visible, exportRows);
+        setNotice("Đã chép bảng Markdown. Dán vào Notion, GitHub hoặc tài liệu.");
+        return;
+      }
       if (kind === "copy") {
         await copyTable(visible, exportRows);
         setNotice("Đã chép bảng. Dán vào Excel hoặc Google Sheet.");
@@ -600,6 +649,33 @@ export function HarvestDesk() {
     } catch (caught) {
       setError(errorText(caught));
     }
+  }
+
+  function handleSaveSnapshot() {
+    if (!sheet || sheet.rows.length === 0) return;
+    const snap = createSnapshotRecord(sheet.title, sheet.source, sheet.columns, sheet.rows);
+    setSnapshots((prev) => [snap, ...prev].slice(0, 10));
+    setNotice(`Đã lưu bản chụp "${sheet.title}" (${snap.rows.length} dòng).`);
+  }
+
+  function handleRestoreSnapshot(snap: SavedSnapshot) {
+    setSheet({
+      source: snap.source,
+      title: snap.title,
+      note: `Đang mở lại bản chụp lưu lúc ${new Date(snap.createdAt).toLocaleString("vi-VN")}.`,
+      total: null,
+      columns: snap.columns,
+      rows: snap.rows,
+    });
+    setHidden([]);
+    setCompareSnapshotId("");
+    setDiffFilter("all");
+  }
+
+  function handleToggleWatch(row: HarvestRow) {
+    const res = toggleWatchlistRow(watchlist, row, sheet?.title ?? "Mẻ gặt");
+    setWatchlist(res.next);
+    setNotice(res.added ? "Đã thêm vào Sổ ghim." : "Đã gỡ khỏi Sổ ghim.");
   }
 
   const popular = POPULAR_REGION_IDS.map((id) => REGIONS.find((region) => region.id === id)).filter(
@@ -886,6 +962,32 @@ export function HarvestDesk() {
         </form>
 
         <section className="min-w-0 lg:col-span-8">
+          <div className="mb-4">
+            <WatchlistAndSnapshotsBar
+              hasActiveSheet={Boolean(sheet && sheet.rows.length > 0)}
+              snapshots={snapshots}
+              compareSnapshotId={compareSnapshotId}
+              diffResult={activeDiff}
+              diffFilter={diffFilter}
+              watchlist={watchlist}
+              onSaveSnapshot={handleSaveSnapshot}
+              onRestoreSnapshot={handleRestoreSnapshot}
+              onDeleteSnapshot={(id) => {
+                setSnapshots((prev) => prev.filter((s) => s.id !== id));
+                if (compareSnapshotId === id) setCompareSnapshotId("");
+              }}
+              onChangeCompareId={(id) => {
+                setCompareSnapshotId(id);
+                setDiffFilter("all");
+              }}
+              onChangeDiffFilter={setDiffFilter}
+              onUpdateWatchNote={(id, note) =>
+                setWatchlist((prev) => prev.map((w) => (w.id === id ? { ...w, note } : w)))
+              }
+              onRemoveWatchItem={(id) => setWatchlist((prev) => prev.filter((w) => w.id !== id))}
+            />
+          </div>
+
           {error && (
             <p className="mb-4 rounded-md border border-stamp bg-sheet px-3 py-3 text-sm text-stamp" role="alert">
               {error}
@@ -922,19 +1024,14 @@ export function HarvestDesk() {
                 </div>
               )}
 
-              {bars.length > 1 && (
-                <ul className="flex flex-col gap-2">
-                  {bars.map((bar) => (
-                    <li key={bar.label} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 text-xs text-muted">
-                      <span className="tabular-nums">{bar.label}</span>
-                      <span className="h-2 overflow-hidden rounded-full bg-line">
-                        <span className="block h-full bg-stamp" style={{ width: `${bar.pct}%` }} />
-                      </span>
-                      <span className="text-right tabular-nums text-ink">{bar.count}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <Suspense fallback={null}>
+                <MarketAnalyticsPanel
+                  rows={view}
+                  cleanMedian={dealSummary.cleanMedian}
+                  p25={dealSummary.p25}
+                  p75={dealSummary.p75}
+                />
+              </Suspense>
 
               {sheet.note && <p className="text-sm text-pretty text-muted">{sheet.note}</p>}
 
@@ -1077,6 +1174,10 @@ export function HarvestDesk() {
                 <ExportButton onClick={() => exportAs("copy")} disabled={exportRows.length === 0 || visible.length === 0}>
                   Chép bảng
                 </ExportButton>
+                <ExportButton onClick={() => exportAs("markdown")} disabled={exportRows.length === 0 || visible.length === 0}>
+                  <FileText className="size-4" aria-hidden="true" />
+                  Markdown
+                </ExportButton>
               </div>
               <p className="text-sm text-muted" aria-live="polite">
                 {notice ||
@@ -1112,21 +1213,41 @@ export function HarvestDesk() {
                     {view.map((row) => (
                       <tr key={row.id} className="border-t border-line align-top">
                         <td className="px-3 py-3">
-                          <input
-                            type="checkbox"
-                            className="size-4"
-                            checked={picked.includes(row.id)}
-                            aria-label="Chọn dòng"
-                            onChange={() =>
-                              setPicked((current) =>
-                                current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id],
-                              )
-                            }
-                          />
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              className="size-4"
+                              checked={picked.includes(row.id)}
+                              aria-label="Chọn dòng"
+                              onChange={() =>
+                                setPicked((current) =>
+                                  current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id],
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              aria-label={watchlistIds.has(row.id) ? "Bỏ ghim dòng" : "Ghim dòng vào sổ"}
+                              aria-pressed={watchlistIds.has(row.id)}
+                              onClick={() => handleToggleWatch(row)}
+                              className={
+                                watchlistIds.has(row.id)
+                                  ? "text-stamp"
+                                  : "text-muted hover:text-ink"
+                              }
+                            >
+                              <Bookmark className="size-4" fill={watchlistIds.has(row.id) ? "currentColor" : "none"} aria-hidden="true" />
+                            </button>
+                          </div>
                         </td>
                         {visible.map((column) => (
                           <td key={column.key} className="max-w-xs px-3 py-3 text-ink">
-                            <CellView column={column} row={row} intel={dealSummary.byRowId.get(row.id)} />
+                            <CellView
+                              column={column}
+                              row={row}
+                              intel={dealSummary.byRowId.get(row.id)}
+                              diff={activeDiff?.byRowId.get(row.id)}
+                            />
                           </td>
                         ))}
                       </tr>
@@ -1200,10 +1321,12 @@ function CellView({
   column,
   row,
   intel,
+  diff,
 }: {
   column: Column;
   row: HarvestRow;
   intel?: RowIntelligence;
+  diff?: RowDiffInfo;
 }) {
   const value = row.cells[column.key];
   if (value == null || value === "") return <span className="text-muted">—</span>;
@@ -1233,6 +1356,16 @@ function CellView({
       return (
         <div className="flex flex-col items-start gap-1">
           <span className="whitespace-nowrap font-medium tabular-nums">{formatVnd(value)}</span>
+          {diff && diff.status === "price-down" && diff.priceDelta != null && (
+            <span className="rounded bg-stamp px-1.5 py-0.5 text-xs font-medium text-sheet tabular-nums">
+              Giảm {formatVnd(Math.abs(diff.priceDelta))}
+            </span>
+          )}
+          {diff && diff.status === "price-up" && diff.priceDelta != null && (
+            <span className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs text-muted tabular-nums">
+              Tăng {formatVnd(diff.priceDelta)}
+            </span>
+          )}
           {intel && intel.dealKind !== "unpriced" && intel.dealKind !== "fair" && (
             <span
               className={
@@ -1266,40 +1399,16 @@ function CellView({
         ) : (
           <span className="line-clamp-2 font-medium text-ink">{String(value)}</span>
         )}
-        {intel?.isDuplicate && (
-          <span className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs text-muted">Tin đăng trùng</span>
-        )}
+        <div className="flex flex-wrap gap-1">
+          {diff?.status === "new" && (
+            <span className="rounded bg-ink px-1.5 py-0.5 text-xs font-medium text-sheet">Mới xuất hiện</span>
+          )}
+          {intel?.isDuplicate && (
+            <span className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs text-muted">Tin đăng trùng</span>
+          )}
+        </div>
       </div>
     );
   }
   return <span className={column.key === "body" || column.key === "text" ? "line-clamp-3" : "line-clamp-2"}>{String(value)}</span>;
-}
-
-function trieuTick(value: number): string {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(value / 1_000_000);
-}
-
-function priceBars(prices: number[]): { label: string; count: number; pct: number }[] {
-  if (prices.length < 4) return [];
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  if (min === max) return [{ label: formatTrieu(min), count: prices.length, pct: 100 }];
-  const steps = 4;
-  const span = (max - min) / steps;
-  const buckets = Array.from({ length: steps }, (_, index) => ({
-    from: min + span * index,
-    to: index === steps - 1 ? max : min + span * (index + 1),
-    count: 0,
-  }));
-  for (const price of prices) {
-    let index = Math.floor((price - min) / span);
-    if (index >= steps) index = steps - 1;
-    buckets[index].count += 1;
-  }
-  const peak = Math.max(...buckets.map((bucket) => bucket.count));
-  return buckets.map((bucket) => ({
-    label: `${trieuTick(bucket.from)}–${trieuTick(bucket.to)} tr`,
-    count: bucket.count,
-    pct: peak ? Math.max(6, Math.round((bucket.count / peak) * 100)) : 0,
-  }));
 }
