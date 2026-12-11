@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, FileSpreadsheet, Link2, Search, Square } from "lucide-react";
+import { Download, FileSpreadsheet, Filter, Link2, Search, Sparkles, Square } from "lucide-react";
 import {
   CATEGORIES,
   DEFAULT_FORM,
@@ -10,15 +10,27 @@ import {
   WEB_PRESETS,
   categoryName,
   regionName,
-  showSpecColumns,
   type FormState,
   type SourceId,
 } from "@/lib/catalog";
-import { CHOTOT_COLUMNS, defaultHiddenKeys, type Column, type HarvestRow, type PageHarvest } from "@/lib/columns";
+import {
+  CHOTOT_COLUMNS,
+  defaultHiddenKeys,
+  defaultHiddenKeysForDomain,
+  type Column,
+  type HarvestRow,
+  type PageHarvest,
+} from "@/lib/columns";
 import { fetchChototPage, inspectWebPage, scrapeWebPage } from "@/lib/harvest.functions";
 import { CustomScraperBuilder } from "@/components/custom-scraper-builder";
 import { SiteInspectorPanel } from "@/components/site-inspector-panel";
 import { buildPaginatedUrls, mergeHarvestBatches, parseBatchUrls } from "@/lib/custom-scraper";
+import { analyzeDealsAndDuplicates, type RowIntelligence } from "@/lib/deal-analyzer";
+import {
+  detectDomainFromCategoryOrText,
+  enrichRowsWithDomainSpecs,
+  type EnrichDomain,
+} from "@/lib/domain-extractors";
 import type { ScraperTemplate } from "@/lib/scraper-templates";
 import type { DiscoveredSource, PageInspection } from "@/lib/web-inspector";
 
@@ -100,7 +112,11 @@ export function HarvestDesk() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [sort, setSort] = useState<"new" | "price-asc" | "price-desc">("new");
+  const [sort, setSort] = useState<"new" | "price-asc" | "price-desc" | "deal-best">("new");
+  const [hideDupAndBait, setHideDupAndBait] = useState(false);
+  const [onlyGreatDeals, setOnlyGreatDeals] = useState(false);
+  const [onlyPersonalSeller, setOnlyPersonalSeller] = useState(false);
+  const [enrichDomain, setEnrichDomain] = useState<EnrichDomain>("auto");
   const [picked, setPicked] = useState<string[]>([]);
 
   useEffect(() => {
@@ -183,14 +199,19 @@ export function HarvestDesk() {
 
   const visible = useMemo(() => (sheet ? sheet.columns.filter((column) => !hidden.includes(column.key)) : []), [sheet, hidden]);
 
+  const dealSummary = useMemo(() => analyzeDealsAndDuplicates(sheet?.rows ?? []), [sheet]);
+
   const view = useMemo(() => {
     const rows = sheet?.rows ?? [];
     const needle = filter.trim().toLowerCase();
-    const matched = needle
-      ? rows.filter((row) =>
-          Object.values(row.cells).some((value) => String(value ?? "").toLowerCase().includes(needle)),
-        )
-      : rows;
+    const matched = rows.filter((row) => {
+      const info = dealSummary.byRowId.get(row.id);
+      if (hideDupAndBait && (info?.isDuplicate || info?.dealKind === "bait")) return false;
+      if (onlyGreatDeals && info?.dealKind !== "great") return false;
+      if (onlyPersonalSeller && row.cells.sellerType && row.cells.sellerType !== "Cá nhân") return false;
+      if (!needle) return true;
+      return Object.values(row.cells).some((value) => String(value ?? "").toLowerCase().includes(needle));
+    });
     const sorted = [...matched];
     if (sort === "price-asc" || sort === "price-desc") {
       sorted.sort((a, b) => {
@@ -198,9 +219,17 @@ export function HarvestDesk() {
         const right = typeof b.cells.price === "number" ? b.cells.price : Number.POSITIVE_INFINITY;
         return sort === "price-asc" ? left - right : right - left;
       });
+    } else if (sort === "deal-best") {
+      sorted.sort((a, b) => {
+        const da = dealSummary.byRowId.get(a.id);
+        const db = dealSummary.byRowId.get(b.id);
+        const sa = da?.dealKind === "bait" || da?.deltaPct == null ? 9999 : da.deltaPct;
+        const sb = db?.dealKind === "bait" || db?.deltaPct == null ? 9999 : db.deltaPct;
+        return sa - sb;
+      });
     }
     return sorted;
-  }, [sheet, filter, sort]);
+  }, [sheet, filter, sort, dealSummary, hideDupAndBait, onlyGreatDeals, onlyPersonalSeller]);
 
   const prices = useMemo(() => pricedValues(view), [view]);
   const mid = median(prices);
@@ -476,7 +505,8 @@ export function HarvestDesk() {
       columns: CHOTOT_COLUMNS,
       rows: [],
     });
-    setHidden(defaultHiddenKeys(showSpecColumns(form.category, form.q)));
+    const activeDomain = detectDomainFromCategoryOrText(form.category, form.q);
+    setHidden(defaultHiddenKeysForDomain(activeDomain));
 
     const seen = new Set<string>();
     const gathered: HarvestRow[] = [];
@@ -531,6 +561,27 @@ export function HarvestDesk() {
         setProgress("");
       }
     }
+  }
+
+  function handleSmartEnrich() {
+    if (!sheet || sheet.rows.length === 0) return;
+    const result = enrichRowsWithDomainSpecs(sheet.columns, sheet.rows, enrichDomain);
+    const domainLabels: Record<Exclude<EnrichDomain, "auto">, string> = {
+      compute: "Máy tính / Laptop",
+      mobile: "Điện thoại / Tablet",
+      vehicle: "Xe máy / Ô tô",
+      property: "Bất động sản",
+    };
+    setSheet({
+      ...sheet,
+      columns: result.columns,
+      rows: result.rows,
+    });
+    setNotice(
+      result.addedCount > 0
+        ? `Đã bóc tách thông số ngành ${domainLabels[result.domain]} cho ${result.addedCount}/${sheet.rows.length} dòng.`
+        : `Không phát hiện thêm thông số ngành ${domainLabels[result.domain]} trong văn bản hiện tại.`,
+    );
   }
 
   async function exportAs(kind: "xlsx" | "csv" | "json" | "copy") {
@@ -902,10 +953,85 @@ export function HarvestDesk() {
                   <span className="sr-only">Sắp xếp</span>
                   <select className={control} value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
                     <option value="new">Mới gặt</option>
+                    <option value="deal-best">Độ hời (Giá tốt)</option>
                     <option value="price-asc">Giá tăng</option>
                     <option value="price-desc">Giá giảm</option>
                   </select>
                 </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-sheet p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-muted">
+                    <Filter className="size-3.5" aria-hidden="true" />
+                    Lọc thông minh:
+                  </span>
+                  <button
+                    type="button"
+                    aria-pressed={hideDupAndBait}
+                    onClick={() => setHideDupAndBait((v) => !v)}
+                    className={
+                      hideDupAndBait
+                        ? "min-h-9 rounded-full border border-stamp bg-stamp px-3 text-xs font-medium text-sheet"
+                        : "min-h-9 rounded-full border border-line bg-paper px-3 text-xs text-ink hover:border-ink"
+                    }
+                  >
+                    Khử trùng & giá ảo ({dealSummary.duplicateCount + dealSummary.baitCount})
+                  </button>
+                  {dealSummary.greatCount > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={onlyGreatDeals}
+                      onClick={() => setOnlyGreatDeals((v) => !v)}
+                      className={
+                        onlyGreatDeals
+                          ? "min-h-9 rounded-full border border-stamp bg-stamp px-3 text-xs font-medium text-sheet"
+                          : "min-h-9 rounded-full border border-line bg-paper px-3 text-xs text-ink hover:border-ink"
+                      }
+                    >
+                      Giá hời ({dealSummary.greatCount})
+                    </button>
+                  )}
+                  {sheet.source === "chotot" && (
+                    <button
+                      type="button"
+                      aria-pressed={onlyPersonalSeller}
+                      onClick={() => setOnlyPersonalSeller((v) => !v)}
+                      className={
+                        onlyPersonalSeller
+                          ? "min-h-9 rounded-full border border-stamp bg-stamp px-3 text-xs font-medium text-sheet"
+                          : "min-h-9 rounded-full border border-line bg-paper px-3 text-xs text-ink hover:border-ink"
+                      }
+                    >
+                      Chỉ cá nhân
+                    </button>
+                  )}
+                </div>
+
+                {sheet.source === "page" && (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Chọn ngành để tách thông số"
+                      value={enrichDomain}
+                      onChange={(e) => setEnrichDomain(e.target.value as EnrichDomain)}
+                      className="min-h-9 rounded border border-line bg-paper px-2 text-xs text-ink"
+                    >
+                      <option value="auto">Tự nhận ngành</option>
+                      <option value="compute">PC / Laptop</option>
+                      <option value="mobile">Điện thoại</option>
+                      <option value="vehicle">Xe cộ</option>
+                      <option value="property">Bất động sản</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleSmartEnrich}
+                      className="inline-flex min-h-9 items-center gap-1 rounded border border-ink bg-sheet px-2.5 text-xs font-medium text-ink hover:bg-ink hover:text-sheet"
+                    >
+                      <Sparkles className="size-3.5 text-stamp" aria-hidden="true" />
+                      Tách thông số
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1000,7 +1126,7 @@ export function HarvestDesk() {
                         </td>
                         {visible.map((column) => (
                           <td key={column.key} className="max-w-xs px-3 py-3 text-ink">
-                            <CellView column={column} row={row} />
+                            <CellView column={column} row={row} intel={dealSummary.byRowId.get(row.id)} />
                           </td>
                         ))}
                       </tr>
@@ -1070,7 +1196,15 @@ function ExportButton({
   );
 }
 
-function CellView({ column, row }: { column: Column; row: HarvestRow }) {
+function CellView({
+  column,
+  row,
+  intel,
+}: {
+  column: Column;
+  row: HarvestRow;
+  intel?: RowIntelligence;
+}) {
   const value = row.cells[column.key];
   if (value == null || value === "") return <span className="text-muted">—</span>;
   if (column.kind === "image" && typeof value === "string") {
@@ -1095,13 +1229,47 @@ function CellView({ column, row }: { column: Column; row: HarvestRow }) {
     );
   }
   if (column.kind === "number" && typeof value === "number") {
-    return <span className="whitespace-nowrap tabular-nums">{column.key === "price" ? formatVnd(value) : value.toLocaleString("vi-VN")}</span>;
+    if (column.key === "price") {
+      return (
+        <div className="flex flex-col items-start gap-1">
+          <span className="whitespace-nowrap font-medium tabular-nums">{formatVnd(value)}</span>
+          {intel && intel.dealKind !== "unpriced" && intel.dealKind !== "fair" && (
+            <span
+              className={
+                intel.dealKind === "great"
+                  ? "rounded bg-stamp/15 px-1.5 py-0.5 text-xs font-medium text-stamp"
+                  : intel.dealKind === "bait"
+                    ? "rounded border border-stamp/40 px-1.5 py-0.5 text-xs text-muted line-through"
+                    : "rounded bg-paper px-1.5 py-0.5 text-xs text-brass"
+              }
+            >
+              {intel.dealLabel}
+            </span>
+          )}
+        </div>
+      );
+    }
+    return <span className="whitespace-nowrap tabular-nums">{value.toLocaleString("vi-VN")}</span>;
   }
-  if (column.key === "title" && typeof row.cells.url === "string") {
+  if (column.key === "title") {
     return (
-      <a href={row.cells.url} target="_blank" rel="noreferrer" className="line-clamp-2 font-medium text-ink underline decoration-line underline-offset-2">
-        {String(value)}
-      </a>
+      <div className="flex flex-col items-start gap-1">
+        {typeof row.cells.url === "string" ? (
+          <a
+            href={row.cells.url}
+            target="_blank"
+            rel="noreferrer"
+            className="line-clamp-2 font-medium text-ink underline decoration-line underline-offset-2"
+          >
+            {String(value)}
+          </a>
+        ) : (
+          <span className="line-clamp-2 font-medium text-ink">{String(value)}</span>
+        )}
+        {intel?.isDuplicate && (
+          <span className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs text-muted">Tin đăng trùng</span>
+        )}
+      </div>
     );
   }
   return <span className={column.key === "body" || column.key === "text" ? "line-clamp-3" : "line-clamp-2"}>{String(value)}</span>;

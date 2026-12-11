@@ -1,4 +1,4 @@
-import { extractSpecs } from "@/lib/specs";
+import { extractAllDomainSpecs } from "@/lib/domain-extractors";
 import type { ChototPage, HarvestRow } from "@/lib/columns";
 
 export type ChototQuery = {
@@ -72,7 +72,7 @@ function mapAd(ad: Record<string, unknown>, query: ChototQuery): HarvestRow | nu
 
   const title = asString(ad.subject) || "Tin không tiêu đề";
   const body = asString(ad.body);
-  const specs = extractSpecs(title, body);
+  const specs = extractAllDomainSpecs(title, body, price);
   const rating = asNumber(ad.average_rating_for_seller) ?? asNumber(ad.average_rating);
   const ratingCount = asNumber(ad.total_rating_for_seller) ?? asNumber(ad.total_rating);
   const district = asString(ad.area_name);
@@ -89,6 +89,17 @@ function mapAd(ad: Record<string, unknown>, query: ChototQuery): HarvestRow | nu
       storage: specs.storage || null,
       psu: specs.psu || null,
       screen: specs.screen || null,
+      mobileCapacity: specs.mobileCapacity || null,
+      battery: specs.battery || null,
+      variant: specs.variant || null,
+      warranty: specs.warranty || null,
+      year: specs.year || null,
+      odoKm: specs.odoKm,
+      engineGear: specs.engineGear || null,
+      areaM2: specs.areaM2,
+      pricePerM2Trieu: specs.pricePerM2Trieu,
+      rooms: specs.rooms || null,
+      legal: specs.legal || null,
       condition: conditionLabel(ad.elt_condition) || null,
       district: district || null,
       city: asString(ad.region_name) || null,
