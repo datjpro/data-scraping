@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { ChototPage, PageHarvest } from "@/lib/columns";
+import type { PageInspection } from "@/lib/web-inspector";
 
 const chototSchema = z.object({
   q: z.string().max(80),
@@ -13,12 +14,19 @@ const chototSchema = z.object({
 
 const pageSchema = z.object({
   url: z.string().min(4).max(2_000),
-  rowSelector: z.string().max(120),
+  rowSelector: z.string().max(160).optional().default(""),
+  targetId: z.string().max(160).optional().default("auto"),
+  userAgent: z.enum(["desktop", "mobile"]).optional().default("desktop"),
+});
+
+const inspectSchema = z.object({
+  url: z.string().min(4).max(2_000),
+  userAgent: z.enum(["desktop", "mobile"]).optional().default("desktop"),
 });
 
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
-  if (!parsed.success) throw new Error("Bộ lọc không hợp lệ.");
+  if (!parsed.success) throw new Error("Bộ lọc hoặc thông số quét không hợp lệ.");
   return parsed.data;
 }
 
@@ -29,9 +37,19 @@ export const fetchChototPage = createServerFn({ method: "POST" })
     return readChototPage(data);
   });
 
+export const inspectWebPage = createServerFn({ method: "POST" })
+  .validator((input: unknown) => parseOrThrow(inspectSchema, input))
+  .handler(async ({ data }): Promise<PageInspection> => {
+    const { inspectPublicPage } = await import("./page.server");
+    return inspectPublicPage(data.url, { userAgent: data.userAgent });
+  });
+
 export const scrapeWebPage = createServerFn({ method: "POST" })
   .validator((input: unknown) => parseOrThrow(pageSchema, input))
   .handler(async ({ data }): Promise<PageHarvest> => {
     const { readWebPage } = await import("./page.server");
-    return readWebPage(data.url, data.rowSelector);
+    return readWebPage(data.url, data.rowSelector, {
+      targetId: data.targetId,
+      userAgent: data.userAgent,
+    });
   });
