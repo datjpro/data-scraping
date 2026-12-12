@@ -11,6 +11,7 @@ import {
   parseAppEnv,
   projectRoot,
   readAppEnv,
+  resolveSpawnTarget,
 } from "./with-app-env.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -125,4 +126,40 @@ test("the CLI still runs when invoked through a symlinked path", async () => {
     PRINT_FLAG,
   ]);
   assert.equal(stdout, "false");
+});
+
+test("unwraps Windows pnpm .cmd shims in node_modules/.bin to direct node execution", () => {
+  const root = makeWorkspace();
+  const binDir = join(root, "node_modules", ".bin");
+  const pkgBinDir = join(root, "node_modules", "vite", "bin");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(pkgBinDir, { recursive: true });
+  const viteJs = join(pkgBinDir, "vite.js");
+  writeFileSync(viteJs, "// stub\n");
+  writeFileSync(
+    join(binDir, "vite.cmd"),
+    [
+      "@SETLOCAL",
+      '@SET "NODE_PATH=C:\\fake\\pnpm\\node_modules;%NODE_PATH%"',
+      '@IF EXIST "%~dp0\\node.exe" (',
+      '  "%~dp0\\node.exe"  "%~dp0\\..\\vite\\bin\\vite.js" %*',
+      ") ELSE (",
+      '  node  "%~dp0\\..\\vite\\bin\\vite.js" %*',
+      ")",
+    ].join("\r\n"),
+  );
+
+  const target = resolveSpawnTarget("vite", ["dev", "--port", "8080"], {}, root, "win32");
+  assert.equal(target.command, process.execPath);
+  assert.deepEqual(target.args, [viteJs, "dev", "--port", "8080"]);
+  assert.equal(target.env.NODE_PATH, "C:\\fake\\pnpm\\node_modules");
+  assert.equal(target.shell, false);
+});
+
+test("leaves commands untouched on POSIX platforms", () => {
+  const root = makeWorkspace();
+  const target = resolveSpawnTarget("vite", ["dev"], { PATH: "/usr/bin" }, root, "linux");
+  assert.equal(target.command, "vite");
+  assert.deepEqual(target.args, ["dev"]);
+  assert.equal(target.shell, false);
 });

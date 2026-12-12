@@ -20,9 +20,9 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const APP_ENV_REL_PATH = ".grok/app-env.json";
@@ -104,14 +104,110 @@ export function isMainModule(moduleUrl) {
   }
 }
 
+function unwrapWinCmdShim(cmdShimPath, shimDir, args, env) {
+  let text;
+  try {
+    text = readFileSync(cmdShimPath, "utf8");
+  } catch {
+    return null;
+  }
+  const scriptMatch = text.match(/"%~dp0\\([^"\r\n]+?\.(?:m|c)?js)"\s+%\*/i);
+  if (!scriptMatch) return null;
+
+  const scriptPath = resolve(shimDir, scriptMatch[1].replace(/\\/g, "/"));
+  if (!existsSync(scriptPath)) return null;
+
+  let nextEnv = env;
+  const nodePathMatch = text.match(/@SET\s+"NODE_PATH=([^"\r\n]+)"/i);
+  if (nodePathMatch) {
+    const shimNodePath = nodePathMatch[1].replace(/;%NODE_PATH%$/i, "");
+    const existing = env.NODE_PATH;
+    nextEnv = {
+      ...env,
+      NODE_PATH: existing ? `${shimNodePath};${existing}` : shimNodePath,
+    };
+  }
+
+  return {
+    command: process.execPath,
+    args: [scriptPath, ...args],
+    env: nextEnv,
+    shell: false,
+  };
+}
+
+function findOnWindowsPath(command, env) {
+  const pathVar = env.PATH ?? env.Path ?? "";
+  if (!pathVar) return null;
+  const hasExt = /\.[a-z0-9]+$/i.test(command);
+  const exts = hasExt ? [""] : [".exe", ".com", ".cmd", ".bat"];
+  for (const rawDir of pathVar.split(";")) {
+    const dir = rawDir.trim().replace(/^"|"$/g, "");
+    if (!dir) continue;
+    for (const ext of exts) {
+      const candidate = join(dir, `${command}${ext}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a CLI command so `spawn` works on Windows as well as POSIX.
+ *
+ * On Windows, `node_modules/.bin/<cmd>` is a `.cmd` batch shim, so bare
+ * `spawn("vite", …)` fails with `ENOENT` and spawning `.cmd` without a shell
+ * fails with `EINVAL`. When the `.cmd` shim wraps a Node script (standard
+ * pnpm/npm layout), invoke `process.execPath` on that `.js` entry directly so
+ * signals propagate cleanly without an intermediate `cmd.exe` batch wrapper.
+ */
+export function resolveSpawnTarget(command, args, env, root, platform = process.platform) {
+  if (platform !== "win32") {
+    return { command, args, env, shell: false };
+  }
+
+  const isBareCommand = !command.includes("/") && !command.includes("\\");
+  if (isBareCommand) {
+    const binDir = join(root, "node_modules", ".bin");
+    const cmdShim = join(binDir, `${command}.cmd`);
+    if (existsSync(cmdShim)) {
+      const unwrapped = unwrapWinCmdShim(cmdShim, binDir, args, env);
+      if (unwrapped) return unwrapped;
+      return { command: cmdShim, args, env, shell: true };
+    }
+
+    const pathMatch = findOnWindowsPath(command, env);
+    if (pathMatch) {
+      if (/\.(?:cmd|bat)$/i.test(pathMatch)) {
+        const unwrapped = unwrapWinCmdShim(pathMatch, dirname(pathMatch), args, env);
+        if (unwrapped) return unwrapped;
+        return { command: pathMatch, args, env, shell: true };
+      }
+      return { command: pathMatch, args, env, shell: false };
+    }
+  }
+
+  if (/\.(?:cmd|bat)$/i.test(command)) {
+    return { command, args, env, shell: true };
+  }
+
+  return { command, args, env, shell: false };
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (!command) {
     console.error("usage: node scripts/with-app-env.mjs <command> [args…]");
     process.exit(2);
   }
-  const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const root = projectRoot();
+  const mergedEnv = mergeAppEnv(readAppEnv(root), process.env);
+  const target = resolveSpawnTarget(command, args, mergedEnv, root);
+  const child = spawn(target.command, target.args, {
+    stdio: "inherit",
+    env: target.env,
+    shell: target.shell,
+  });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));
