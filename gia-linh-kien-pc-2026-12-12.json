@@ -1,0 +1,542 @@
+{
+  "metadata": {
+    "currency": "VND",
+    "updated_date": "2026-12-12",
+    "market": "Vietnam (TP.HCM)",
+    "note": "Gia tham chieu thi truong linh kien PC moi va cu (sang tay / bao hanh ngan / bao hanh dai) tinh den ngay 12/12/2026. Gia RAM DDR4 va SSD dang o muc cao do bien dong nguon cung cuoi nam 2026."
+  },
+  "components": {
+    "cpu": [
+      {
+        "model": "Intel Core i5-12400F",
+        "specs": "6 nhan 12 luong, Turbo 4.4GHz, 18MB Cache, LGA 1700",
+        "new_tray_price_range": [
+          2650000,
+          3100000
+        ],
+        "new_box_price_range": [
+          3690000,
+          4290000
+        ],
+        "used_price_range": [
+          2200000,
+          2600000
+        ]
+      },
+      {
+        "model": "Intel Core i5-13400F",
+        "specs": "10 nhan (6P+4E) 16 luong, Turbo 4.6GHz, 20MB Cache, LGA 1700",
+        "new_tray_price_range": [
+          3050000,
+          3400000
+        ],
+        "new_box_price_range": [
+          4140000,
+          4590000
+        ],
+        "used_price_range": [
+          2500000,
+          2850000
+        ]
+      },
+      {
+        "model": "Intel Core i5-14400F",
+        "specs": "10 nhan (6P+4E) 16 luong, Turbo 4.7GHz, 20MB Cache, LGA 1700",
+        "new_tray_price_range": [
+          2590000,
+          3100000
+        ],
+        "new_box_price_range": [
+          4500000,
+          4980000
+        ],
+        "used_price_range": [
+          2300000,
+          2600000
+        ]
+      },
+      {
+        "model": "AMD Ryzen 5 5500",
+        "specs": "6 nhan 12 luong, Turbo 4.2GHz, 16MB L3 Cache, PCIe 3.0, AM4",
+        "new_tray_price_range": [
+          2190000,
+          2550000
+        ],
+        "new_box_price_range": [
+          2550000,
+          2920000
+        ],
+        "used_price_range": [
+          1700000,
+          1950000
+        ]
+      },
+      {
+        "model": "AMD Ryzen 5 5500GT",
+        "specs": "6 nhan 12 luong, Turbo 4.4GHz, 16MB L3 Cache, Radeon Graphics, PCIe 3.0, AM4",
+        "new_tray_price_range": [
+          2790000,
+          3290000
+        ],
+        "new_box_price_range": [
+          3500000,
+          3990000
+        ],
+        "used_price_range": [
+          2000000,
+          2350000
+        ]
+      },
+      {
+        "model": "AMD Ryzen 5 5600G",
+        "specs": "6 nhan 12 luong, Turbo 4.4GHz, 16MB L3 Cache, Radeon Vega 7, PCIe 3.0, AM4",
+        "new_tray_price_range": [
+          2650000,
+          3000000
+        ],
+        "new_box_price_range": [
+          3200000,
+          3600000
+        ],
+        "used_price_range": [
+          1800000,
+          2100000
+        ]
+      },
+      {
+        "model": "AMD Ryzen 5 5600X",
+        "specs": "6 nhan 12 luong, Turbo 4.6GHz, 32MB L3 Cache, PCIe 4.0, AM4",
+        "new_tray_price_range": [
+          2890000,
+          3490000
+        ],
+        "new_box_price_range": [
+          3900000,
+          4600000
+        ],
+        "used_price_range": [
+          2200000,
+          2550000
+        ]
+      },
+      {
+        "model": "AMD Ryzen 7 3700X",
+        "specs": "8 nhan 16 luong, Turbo 4.4GHz, 32MB L3 Cache, PCIe 4.0, AM4",
+        "new_tray_price_range": null,
+        "new_box_price_range": null,
+        "used_price_range": [
+          2000000,
+          2500000
+        ]
+      }
+    ],
+    "gpu": [
+      {
+        "model": "NVIDIA GTX 1650 Super 4GB",
+        "vram": "4GB GDDR6",
+        "new_price_range": null,
+        "used_price_range": [
+          2200000,
+          2600000
+        ]
+      },
+      {
+        "model": "AMD Radeon RX 6500 XT 4GB",
+        "vram": "4GB GDDR6 (PCIe 4.0 x4)",
+        "new_price_range": [
+          3500000,
+          4200000
+        ],
+        "used_price_range": [
+          2200000,
+          2600000
+        ]
+      },
+      {
+        "model": "NVIDIA GTX 1660 Super / 1660 Ti 6GB",
+        "vram": "6GB GDDR6",
+        "new_price_range": null,
+        "used_price_range": [
+          2800000,
+          3400000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 2060 6GB",
+        "vram": "6GB GDDR6",
+        "new_price_range": null,
+        "used_price_range": [
+          3100000,
+          3550000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 3050 6GB",
+        "vram": "6GB GDDR6 (96-bit, 70W)",
+        "new_price_range": [
+          4890000,
+          5800000
+        ],
+        "used_price_range": [
+          3500000,
+          4200000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 2060 Super 8GB",
+        "vram": "8GB GDDR6 (256-bit)",
+        "new_price_range": null,
+        "used_price_range": [
+          3800000,
+          4350000
+        ]
+      },
+      {
+        "model": "AMD Radeon RX 6600 8GB",
+        "vram": "8GB GDDR6",
+        "new_price_range": [
+          5200000,
+          5900000
+        ],
+        "used_price_range": [
+          3800000,
+          4200000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 2070 Super 8GB",
+        "vram": "8GB GDDR6 (256-bit)",
+        "new_price_range": null,
+        "used_price_range": [
+          4000000,
+          4500000
+        ]
+      },
+      {
+        "model": "AMD Radeon RX 6600 XT 8GB",
+        "vram": "8GB GDDR6",
+        "new_price_range": null,
+        "used_price_range": [
+          4600000,
+          5200000
+        ]
+      },
+      {
+        "model": "AMD Radeon RX 6700 XT 12GB",
+        "vram": "12GB GDDR6 (192-bit)",
+        "new_price_range": null,
+        "used_price_range": [
+          5000000,
+          5600000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 3060 12GB",
+        "vram": "12GB GDDR6 (192-bit)",
+        "new_price_range": [
+          7200000,
+          8200000
+        ],
+        "used_price_range": [
+          5300000,
+          6000000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 3060 Ti 8GB",
+        "vram": "8GB GDDR6 (256-bit)",
+        "new_price_range": null,
+        "used_price_range": [
+          6000000,
+          6800000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 3070 8GB",
+        "vram": "8GB GDDR6 (256-bit)",
+        "new_price_range": null,
+        "used_price_range": [
+          6200000,
+          7200000
+        ]
+      },
+      {
+        "model": "NVIDIA RTX 4060 8GB",
+        "vram": "8GB GDDR6 (128-bit)",
+        "new_price_range": [
+          7800000,
+          8900000
+        ],
+        "used_price_range": [
+          6500000,
+          7300000
+        ]
+      }
+    ],
+    "ram_ddr4": [
+      {
+        "capacity": "8GB (1x8GB)",
+        "speed": "3200MHz",
+        "new_price_range": [
+          1650000,
+          1950000
+        ],
+        "used_price_range": [
+          950000,
+          1250000
+        ]
+      },
+      {
+        "capacity": "16GB (2x8GB)",
+        "speed": "2666MHz",
+        "new_price_range": null,
+        "used_price_range": [
+          1500000,
+          1750000
+        ]
+      },
+      {
+        "capacity": "16GB (1x16GB or 2x8GB)",
+        "speed": "3200MHz - 3600MHz",
+        "new_price_range": [
+          2800000,
+          3690000
+        ],
+        "used_price_range": [
+          1750000,
+          2400000
+        ]
+      },
+      {
+        "capacity": "32GB (2x16GB or 4x8GB)",
+        "speed": "3000MHz - 3200MHz",
+        "new_price_range": [
+          5500000,
+          7200000
+        ],
+        "used_price_range": [
+          3200000,
+          4000000
+        ]
+      }
+    ],
+    "mainboard": [
+      {
+        "model": "H610M DDR4 (MSI PRO H610M-E / ASUS Prime H610M-K)",
+        "socket": "LGA 1700",
+        "new_price_range": [
+          1650000,
+          1950000
+        ],
+        "used_price_range": [
+          900000,
+          1300000
+        ]
+      },
+      {
+        "model": "B760M DDR4 Pho thong (Colorful Battle-AX B760M-D Pro / Huananzhi B760M)",
+        "socket": "LGA 1700",
+        "new_price_range": [
+          1750000,
+          2100000
+        ],
+        "used_price_range": [
+          1250000,
+          1550000
+        ]
+      },
+      {
+        "model": "ASUS TUF Gaming B760M-E DDR4",
+        "socket": "LGA 1700",
+        "new_price_range": [
+          2990000,
+          3150000
+        ],
+        "used_price_range": [
+          1950000,
+          2250000
+        ]
+      },
+      {
+        "model": "A520M DDR4 (ASRock A520M / MSI A520M-A Pro)",
+        "socket": "AM4",
+        "new_price_range": [
+          1400000,
+          1650000
+        ],
+        "used_price_range": [
+          900000,
+          1150000
+        ]
+      },
+      {
+        "model": "ASRock A520M/AC DDR4 (Wifi)",
+        "socket": "AM4",
+        "new_price_range": [
+          1750000,
+          1950000
+        ],
+        "used_price_range": [
+          1200000,
+          1400000
+        ]
+      },
+      {
+        "model": "ASRock B550M Pro4 DDR4",
+        "socket": "AM4",
+        "new_price_range": [
+          2350000,
+          2650000
+        ],
+        "used_price_range": [
+          1400000,
+          1700000
+        ]
+      },
+      {
+        "model": "X570 DDR4 (Gigabyte X570 UD / ASUS TUF X570-Plus Wifi)",
+        "socket": "AM4",
+        "new_price_range": [
+          4500000,
+          5600000
+        ],
+        "used_price_range": [
+          1600000,
+          2300000
+        ]
+      }
+    ],
+    "storage": [
+      {
+        "model": "SSD SATA 2.5 inch 240GB - 256GB",
+        "interface": "SATA III",
+        "new_price_range": [
+          950000,
+          1200000
+        ],
+        "used_price_range": [
+          450000,
+          600000
+        ]
+      },
+      {
+        "model": "SSD NVMe M.2 250GB - 256GB (SSTC / Lexar NM620 / Samsung 970 EVO Plus)",
+        "interface": "PCIe 3.0 x4",
+        "new_price_range": [
+          1290000,
+          1650000
+        ],
+        "used_price_range": [
+          500000,
+          800000
+        ]
+      },
+      {
+        "model": "SSD NVMe M.2 500GB - 512GB Gen 3 (SSTC E130 / Biwin NV3500)",
+        "interface": "PCIe 3.0 x4",
+        "new_price_range": [
+          2100000,
+          2650000
+        ],
+        "used_price_range": [
+          850000,
+          1100000
+        ]
+      },
+      {
+        "model": "SSD NVMe M.2 500GB - 512GB Gen 4 (Kingston NV3 / Lexar NQ710)",
+        "interface": "PCIe 4.0 x4",
+        "new_price_range": [
+          2600000,
+          3290000
+        ],
+        "used_price_range": [
+          950000,
+          1200000
+        ]
+      },
+      {
+        "model": "HDD 3.5 inch 2TB (Seagate Barracuda)",
+        "interface": "SATA III",
+        "new_price_range": [
+          1550000,
+          1850000
+        ],
+        "used_price_range": [
+          600000,
+          800000
+        ]
+      }
+    ],
+    "psu": [
+      {
+        "model": "Nguon 500W - 550W pho thong (Jetek 550W / Segotep 550W / MSI MAG A500N-H)",
+        "new_price_range": [
+          650000,
+          950000
+        ],
+        "used_price_range": [
+          350000,
+          550000
+        ]
+      },
+      {
+        "model": "Nguon 600W - 650W 80 Plus (MIK C650B / FSP 600W / Corsair CV650 / MSI MAG A650BN)",
+        "new_price_range": [
+          1050000,
+          1350000
+        ],
+        "used_price_range": [
+          550000,
+          950000
+        ]
+      },
+      {
+        "model": "Nguon 750W (Antec Atom V750 / Deepcool PK750D 80 Plus Bronze)",
+        "new_price_range": [
+          1250000,
+          1690000
+        ],
+        "used_price_range": [
+          800000,
+          1150000
+        ]
+      }
+    ],
+    "cooling_and_case": [
+      {
+        "model": "Tan nhiet khi thap don (Jonsbo CR1000/CR1200/CR1400 / Deepcool AG400 / Centaur)",
+        "new_price_range": [
+          250000,
+          490000
+        ],
+        "used_price_range": [
+          150000,
+          300000
+        ]
+      },
+      {
+        "model": "Tan nhiet nuoc AIO 240mm (Cooler Master / ID-Cooling 240 ARGB)",
+        "new_price_range": [
+          1150000,
+          1550000
+        ],
+        "used_price_range": [
+          500000,
+          750000
+        ]
+      },
+      {
+        "model": "Vo case gaming kem 3-5 fan LED (Xigmatek / VSP Aqual X3 / MIK H2 / Be ca SAMA)",
+        "new_price_range": [
+          550000,
+          950000
+        ],
+        "used_price_range": [
+          300000,
+          550000
+        ]
+      }
+    ]
+  }
+}

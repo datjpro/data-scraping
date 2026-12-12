@@ -5,12 +5,16 @@
   --font-display: "Newsreader", "Iowan Old Style", "Palatino Linotype", serif;
 
   --color-paper: #f3eee4;
-  --color-sheet: #faf7f1;
+  --color-paper-deep: #e9e1d2;
+  --color-sheet: #fcfaf5;
   --color-ink: #1c1915;
-  --color-muted: #6f675d;
-  --color-line: #e3d9c8;
+  --color-muted: #6b6359;
+  --color-line: #dfd5c3;
   --color-stamp: #9c341f;
-  --color-brass: #8a6432;
+  --color-brass: #865f2d;
+  --color-forest: #246142;
+
+  --shadow-card: 0 1px 2px rgba(28, 25, 21, 0.04), 0 4px 12px -2px rgba(28, 25, 21, 0.05);
 }
 
 @layer base {
