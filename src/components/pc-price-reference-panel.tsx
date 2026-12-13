@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Calculator,
   Check,
   Cpu,
   FileSpreadsheet,
+  Flame,
   Plus,
   RotateCcw,
   Search,
@@ -19,12 +21,14 @@ import {
   parsePcPriceCatalog,
   prettifyCatalogNote,
   type PcComponentGroupKey,
+  type PcHardwareTier,
   type PcPriceCatalog,
   type PcReferenceItem,
   type PriceRange,
 } from "@/lib/pc-price-reference";
 
 type PanelTab = "lookup" | "builder";
+type QuickPresetKind = "i5-3060" | "r5-6600" | "7800x3d-4070s" | "9800x3d-5080";
 
 export function PcPriceReferencePanel({
   catalog,
@@ -49,6 +53,7 @@ export function PcPriceReferencePanel({
 }) {
   const [tab, setTab] = useState<PanelTab>(initialTab);
   const [groupFilter, setGroupFilter] = useState<PcComponentGroupKey | "all">("all");
+  const [tierFilter, setTierFilter] = useState<PcHardwareTier | "all">("all");
   const [query, setQuery] = useState("");
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
@@ -56,10 +61,23 @@ export function PcPriceReferencePanel({
 
   const items = useMemo(() => flattenPcPriceCatalog(catalog), [catalog]);
 
+  const groupCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: items.length };
+    for (const gk of PC_GROUP_ORDER) counts[gk] = 0;
+    for (const item of items) counts[item.group] = (counts[item.group] ?? 0) + 1;
+    return counts;
+  }, [items]);
+
+  const highEndCount = useMemo(
+    () => items.filter((item) => item.tier === "high-end").length,
+    [items],
+  );
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
       if (groupFilter !== "all" && item.group !== groupFilter) return false;
+      if (tierFilter !== "all" && item.tier !== tierFilter) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -67,7 +85,7 @@ export function PcPriceReferencePanel({
         item.groupLabel.toLowerCase().includes(q)
       );
     });
-  }, [items, groupFilter, query]);
+  }, [items, groupFilter, tierFilter, query]);
 
   const pickedItems = useMemo(
     () => items.filter((item) => pickedIds.includes(item.id)),
@@ -112,32 +130,59 @@ export function PcPriceReferencePanel({
     });
   }
 
-  function applyQuickBuildPreset(kind: "i5-3060" | "r5-6600") {
+  function applyQuickBuildPreset(kind: QuickPresetKind) {
     const findId = (group: PcComponentGroupKey, pattern: RegExp) =>
       items.find((i) => i.group === group && pattern.test(i.name))?.id;
 
-    const next =
-      kind === "i5-3060"
-        ? [
-            findId("cpu", /12400F/i),
-            findId("mainboard", /B760M.*Ph/i),
-            findId("ram_ddr4", /16GB.*1x16GB/i),
-            findId("gpu", /RTX 3060 12GB/i),
-            findId("storage", /500GB.*Gen 3/i),
-            findId("psu", /600W/i),
-            findId("cooling_and_case", /CR1000/i),
-            findId("cooling_and_case", /case gaming/i),
-          ]
-        : [
-            findId("cpu", /5600X/i),
-            findId("mainboard", /B550M/i),
-            findId("ram_ddr4", /16GB.*1x16GB/i),
-            findId("gpu", /RX 6600 8GB/i),
-            findId("storage", /500GB.*Gen 3/i),
-            findId("psu", /600W/i),
-            findId("cooling_and_case", /CR1000/i),
-            findId("cooling_and_case", /case gaming/i),
-          ];
+    let next: Array<string | undefined>;
+    switch (kind) {
+      case "i5-3060":
+        next = [
+          findId("cpu", /12400F/i),
+          findId("mainboard", /B760M.*Ph/i),
+          findId("ram_ddr4", /16GB.*1x16GB/i),
+          findId("gpu", /RTX 3060 12GB/i),
+          findId("storage", /500GB.*Gen 3/i),
+          findId("psu", /600W/i),
+          findId("cooling_and_case", /CR1000/i),
+          findId("cooling_and_case", /case gaming/i),
+        ];
+        break;
+      case "r5-6600":
+        next = [
+          findId("cpu", /5600X/i),
+          findId("mainboard", /B550M/i),
+          findId("ram_ddr4", /16GB.*1x16GB/i),
+          findId("gpu", /RX 6600 8GB/i),
+          findId("storage", /500GB.*Gen 3/i),
+          findId("psu", /600W/i),
+          findId("cooling_and_case", /CR1000/i),
+          findId("cooling_and_case", /case gaming/i),
+        ];
+        break;
+      case "7800x3d-4070s":
+        next = [
+          findId("cpu", /7800X3D/i),
+          findId("mainboard", /B650M/i),
+          findId("gpu", /RTX 4070 Super 12GB/i),
+          findId("storage", /1TB Gen 4 Cao cấp DRAM/i),
+          findId("psu", /850W/i),
+          findId("cooling_and_case", /tháp đôi/i),
+          findId("cooling_and_case", /case gaming/i),
+        ];
+        break;
+      case "9800x3d-5080":
+        next = [
+          findId("cpu", /9800X3D/i),
+          findId("mainboard", /X670E.*X870/i),
+          findId("gpu", /RTX 5080 16GB/i),
+          findId("storage", /2TB.*990 Pro/i),
+          findId("psu", /1000W/i),
+          findId("cooling_and_case", /AIO 360mm/i),
+          findId("cooling_and_case", /case gaming/i),
+        ];
+        break;
+    }
 
     setPickedIds(next.filter((id): id is string => Boolean(id)));
     setTab("builder");
@@ -230,10 +275,21 @@ export function PcPriceReferencePanel({
       </div>
 
       <div className="p-4">
-        {catalog.metadata.note && (
-          <p className="mb-3 rounded-md border border-line bg-paper/60 px-3 py-2 text-xs text-pretty text-muted">
-            {prettifyCatalogNote(catalog.metadata.note)}
-          </p>
+        {(catalog.metadata.note || (catalog.metadata.sources?.length ?? 0) > 0) && (
+          <div className="mb-3 space-y-1.5 rounded-md border border-line bg-paper/60 px-3 py-2 text-xs text-muted">
+            {catalog.metadata.note && (
+              <p className="text-pretty">{prettifyCatalogNote(catalog.metadata.note)}</p>
+            )}
+            {catalog.metadata.sources && catalog.metadata.sources.length > 0 && (
+              <div className="flex flex-wrap items-start gap-x-2 gap-y-1 border-t border-line/70 pt-1.5 text-[11px]">
+                <span className="inline-flex items-center gap-1 font-semibold text-ink">
+                  <BookOpen className="size-3 text-stamp" aria-hidden="true" />
+                  Nguồn đối chiếu giá:
+                </span>
+                <span>{catalog.metadata.sources.join(" · ")}</span>
+              </div>
+            )}
+          </div>
         )}
 
         {uploadErr && (
@@ -257,7 +313,7 @@ export function PcPriceReferencePanel({
                   : "min-h-8 rounded-[5px] px-3 text-muted hover:text-ink"
               }
             >
-              Tra cứu giá lẻ ({items.length})
+              Tra cứu giá lẻ ({filteredItems.length}/{items.length})
             </button>
             <button
               type="button"
@@ -295,12 +351,28 @@ export function PcPriceReferencePanel({
             >
               R5 5600X + RX 6600
             </button>
+            <button
+              type="button"
+              onClick={() => applyQuickBuildPreset("7800x3d-4070s")}
+              className="inline-flex min-h-8 items-center gap-1 rounded-md border border-stamp/40 bg-stamp/8 px-2.5 font-medium text-ink hover:border-stamp"
+            >
+              <Flame className="size-3 text-stamp" aria-hidden="true" />
+              7800X3D + 4070 Super
+            </button>
+            <button
+              type="button"
+              onClick={() => applyQuickBuildPreset("9800x3d-5080")}
+              className="inline-flex min-h-8 items-center gap-1 rounded-md border border-stamp/40 bg-stamp/8 px-2.5 font-medium text-ink hover:border-stamp"
+            >
+              <Flame className="size-3 text-stamp" aria-hidden="true" />
+              9800X3D + RTX 5080
+            </button>
           </div>
         </div>
 
         {tab === "lookup" ? (
           <div className="space-y-3">
-            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -312,7 +384,7 @@ export function PcPriceReferencePanel({
                       : "min-h-8 rounded-md border border-line bg-paper px-2.5 text-xs text-ink hover:border-ink"
                   }
                 >
-                  Tất cả
+                  Tất cả ({groupCounts.all})
                 </button>
                 {PC_GROUP_ORDER.map((gk) => (
                   <button
@@ -326,27 +398,69 @@ export function PcPriceReferencePanel({
                         : "min-h-8 rounded-md border border-line bg-paper px-2.5 text-xs text-ink hover:border-ink"
                     }
                   >
-                    {PC_GROUP_LABELS[gk]}
+                    {PC_GROUP_LABELS[gk]} ({groupCounts[gk] ?? 0})
                   </button>
                 ))}
               </div>
 
-              <label className="relative lg:w-64">
-                <span className="sr-only">Tìm mã linh kiện</span>
-                <Search
-                  className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted"
-                  aria-hidden="true"
-                />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tìm: 3060, 12400F, B760M…"
-                  className="min-h-8 w-full rounded-md border border-line bg-paper pr-2.5 pl-8 text-xs text-ink outline-none focus-visible:border-stamp"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-md border border-line bg-paper p-0.5 text-xs">
+                  <button
+                    type="button"
+                    aria-pressed={tierFilter === "all"}
+                    onClick={() => setTierFilter("all")}
+                    className={
+                      tierFilter === "all"
+                        ? "min-h-7 rounded-[5px] bg-sheet px-2.5 font-semibold text-ink shadow-xs"
+                        : "min-h-7 rounded-[5px] px-2.5 text-muted hover:text-ink"
+                    }
+                  >
+                    Mọi phân khúc
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={tierFilter === "high-end"}
+                    onClick={() => setTierFilter("high-end")}
+                    className={
+                      tierFilter === "high-end"
+                        ? "inline-flex min-h-7 items-center gap-1 rounded-[5px] bg-stamp px-2.5 font-semibold text-sheet shadow-xs"
+                        : "inline-flex min-h-7 items-center gap-1 rounded-[5px] px-2.5 text-muted hover:text-ink"
+                    }
+                  >
+                    <Flame className="size-3" aria-hidden="true" />
+                    Gaming Cao cấp ({highEndCount})
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={tierFilter === "mainstream"}
+                    onClick={() => setTierFilter("mainstream")}
+                    className={
+                      tierFilter === "mainstream"
+                        ? "min-h-7 rounded-[5px] bg-sheet px-2.5 font-semibold text-ink shadow-xs"
+                        : "min-h-7 rounded-[5px] px-2.5 text-muted hover:text-ink"
+                    }
+                  >
+                    Phổ thông
+                  </button>
+                </div>
+
+                <label className="relative min-w-56 flex-1 xl:w-64 xl:flex-none">
+                  <span className="sr-only">Tìm mã linh kiện</span>
+                  <Search
+                    className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted"
+                    aria-hidden="true"
+                  />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Tìm: 9800X3D, 5080, 4070 Ti Super, 990 Pro…"
+                    className="min-h-8 w-full rounded-md border border-line bg-paper pr-2.5 pl-8 text-xs text-ink outline-none focus-visible:border-stamp"
+                  />
+                </label>
+              </div>
             </div>
 
-            <div className="max-h-80 overflow-x-auto overflow-y-auto rounded-md border border-line">
+            <div className="max-h-96 overflow-x-auto overflow-y-auto rounded-md border border-line">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="sticky top-0 z-10 border-b border-line bg-paper text-muted">
                   <tr>
@@ -368,7 +482,14 @@ export function PcPriceReferencePanel({
                           {item.groupLabel}
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="font-semibold text-ink">{item.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+                            <span>{item.name}</span>
+                            {item.tier === "high-end" && (
+                              <span className="inline-flex items-center gap-0.5 rounded border border-stamp/35 bg-stamp/10 px-1.5 py-0.5 text-[10px] font-medium text-stamp">
+                                Cao cấp
+                              </span>
+                            )}
+                          </div>
                           <div className="text-muted">{item.detail}</div>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-brass tabular-nums">
@@ -415,7 +536,8 @@ export function PcPriceReferencePanel({
                   {filteredItems.length === 0 && (
                     <tr>
                       <td colSpan={5} className="px-3 py-8 text-center text-muted">
-                        Không có linh kiện nào khớp từ khóa &ldquo;{query}&rdquo;.
+                        Không có linh kiện nào khớp bộ lọc hiện tại
+                        {query ? ` (“${query}”)` : ""}.
                       </td>
                     </tr>
                   )}

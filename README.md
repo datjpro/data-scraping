@@ -27,9 +27,9 @@ Hệ thống tự động nhận diện ngành hàng từ văn bản tiêu đề
 
 - **Phát hiện giá hời, giá ảo & tin trùng**: Tính trung vị thị trường đã khử nhiễu (loại bỏ các mức giá mồi `< 25%` trung vị), tự động gắn nhãn **Giá hời**, **Nghi giá ảo** và gom lọc **Tin đăng trùng**.
 - **Sổ giá linh kiện PC tham khảo (`gia-linh-kien-pc-2026-12-12.json`)**:
-  - Tích hợp sẵn danh mục **44 mã linh kiện** thuộc 7 nhóm (`CPU`, `VGA / GPU`, `Mainboard`, `RAM DDR4`, `Ổ cứng`, `Nguồn PSU`, `Tản nhiệt & Vỏ case`) với khung **giá cũ sang tay** và **giá mới (Tray / Box / New)**.
-  - **Ghép dàn tính giá nhanh**: Chọn linh kiện hoặc dùng cấu hình mẫu để ước tính tổng khung giá cũ/mới của cả thùng máy, áp thẳng sang bộ lọc săn tin bằng 1 cú nhấp.
-  - **Đối chiếu trực tiếp trên từng dòng tin**: Tự động nhận diện các linh kiện xuất hiện trong tin rao thùng PC / linh kiện lẻ (phân biệt rõ các biến thể `Ti`, `Super`, `XT`, `GT` và bỏ qua Laptop/Điện thoại) để hiển thị nhãn **`TK x LK cũ`** kèm chi tiết từng món khi di chuột.
+  - Tích hợp sẵn danh mục **133 mã linh kiện Desktop** thuộc 7 nhóm (`38 CPU`, `51 VGA / GPU`, `20 Ổ cứng SSD/HDD`, `10 Mainboard`, `4 RAM DDR4`, `5 Nguồn PSU`, `5 Tản nhiệt & Vỏ case`) trải dài từ phổ thông đến Gaming Cao cấp / Flagship (`Ryzen 7800X3D/9800X3D/9950X3D`, `Core i7/i9 Gen 13–14`, `Core Ultra 200S`, `RTX 4070–4090`, `RTX 5070–5090`, `RX 7800 XT–7900 XTX`, `RX 9070 XT`, `SSD Gen 4 DRAM & PCIe Gen 5`) với khung **giá cũ sang tay** và **giá mới (Tray / Box / New)** kèm nguồn đối chiếu thị trường Việt Nam.
+  - **Ghép dàn tính giá nhanh**: Chọn linh kiện theo phân khúc (`Gaming Cao cấp` / `Phổ thông`) hoặc dùng cấu hình mẫu để ước tính tổng khung giá cũ/mới của cả thùng máy, áp thẳng sang bộ lọc săn tin bằng 1 cú nhấp.
+  - **Đối chiếu trực tiếp trên từng dòng tin**: Tự động nhận diện các linh kiện xuất hiện trong tin rao thùng PC / linh kiện lẻ (phân biệt rõ các biến thể `Ti Super`, `Ti`, `Super`, `XTX`, `XT`, `GRE`, `X3D`, `GT` và bỏ qua Laptop/Điện thoại) để hiển thị nhãn **`TK x LK cũ`** kèm chi tiết từng món khi di chuột.
   - Hỗ trợ nạp file `.json` bảng giá mới hơn ngay trên giao diện trình duyệt.
 - **Biểu đồ phân tích thị trường**: Biểu đồ cột phân bổ mức giá (P25 – Trung vị – P75) và thống kê theo khu vực / tỷ lệ người bán cá nhân vs cửa hàng.
 
